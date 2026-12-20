@@ -1,0 +1,633 @@
+"""Pure geometry and gesture state, independent of camera or ML runtime."""
+from dataclasses import dataclass
+from math import acos, atan2, degrees, hypot, isfinite
+
+ALL_LAMPS = "ALL"
+TOGGLE_ALL = "TOGGLE_ALL"
+
+
+def distance(a, b):
+    return hypot(a[0] - b[0], a[1] - b[1])
+
+
+def elbow_angle(shoulder, elbow, wrist):
+    a = (shoulder[0] - elbow[0], shoulder[1] - elbow[1])
+    b = (wrist[0] - elbow[0], wrist[1] - elbow[1])
+    length = hypot(*a) * hypot(*b)
+    if length < 1e-6:
+        return 0.0
+    cosine = sum(x*y for x, y in zip(a, b)) / length
+    return degrees(acos(max(-1.0, min(1.0, cosine))))
+
+
+def target_for(elbow, wrist, targets, tolerance=12.0, margin=4.0):
+    """Compare projected rays in pixel coordinates. Ignore targets behind wrist.
+    Return no target when two candidate angles are too similar."""
+    dx, dy = wrist[0] - elbow[0], wrist[1] - elbow[1]
+    if hypot(dx, dy) < 15:
+        return None
+    ranked = []
+    for name, point in targets.items():
+        tx, ty = point[0] - wrist[0], point[1] - wrist[1]
+        dot = dx*tx + dy*ty
+        if dot <= 0 or hypot(tx, ty) < 12:
+            continue
+        angle = degrees(atan2(abs(dx*ty-dy*tx), dot))
+        if angle <= tolerance:
+            ranked.append((angle, name))
+    ranked.sort()
+    if not ranked or (len(ranked) > 1 and ranked[1][0] - ranked[0][0] < margin):
+        return None
+    return ranked[0][1]
+
+
+@dataclass
+class Lamp:
+    on: bool = False
+    brightness: int = 50
+
+
+def _sub(a, b):
+    return tuple(x-y for x, y in zip(a, b))
+
+
+def _dot(a, b):
+    return sum(x*y for x, y in zip(a, b))
+
+
+def _cross(a, b):
+    return (a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0])
+
+
+def _unit(a):
+    n = hypot(*a)
+    return tuple(x/n for x in a) if n > 1e-8 else None
+
+
+def _joint_angle(a, b, c):
+    u, v = _unit(_sub(a,b)), _unit(_sub(c,b))
+    return degrees(acos(max(-1., min(1., _dot(u,v))))) if u and v else None
+
+
+def hand_state(points):
+    """Classify fingers for individual lamp control only."""
+    if len(points) != 21 or not all(isfinite(v) for p in points for v in p):
+        return "UNKNOWN"
+    fingers = []
+    for m in (5,9,13,17):
+        pip = _joint_angle(points[m], points[m+1], points[m+2])
+        dip = _joint_angle(points[m+1], points[m+2], points[m+3])
+        if pip is None or dip is None:
+            return "UNKNOWN"
+        fingers.append("straight" if pip >= 155 and dip >= 145 else
+                       "bent" if pip <= 115 or dip <= 105 else "uncertain")
+    if all(f == "straight" for f in fingers):
+        return "OPEN_HAND"
+    if all(f == "bent" for f in fingers):
+        return "CLOSED_FIST"
+    if fingers == ["straight","bent","bent","bent"]:
+        return "POINTING"
+    return "UNKNOWN"
+
+
+def global_hand_state(points):
+    """Only detect closed versus visibly non-closed hand for global control.
+    Ambiguous/intermediate finger geometry freezes the dial instead of guessing.
+    """
+    if len(points) != 21 or not all(isfinite(x) for p in points for x in p):
+        return "UNKNOWN"
+    bent = 0
+    extended = 0
+    for m in (5,9,13,17):
+        pip = _joint_angle(points[m],points[m+1],points[m+2])
+        dip = _joint_angle(points[m+1],points[m+2],points[m+3])
+        if pip is None or dip is None:
+            return "UNKNOWN"
+        if pip <= 120 or dip <= 110:
+            bent += 1
+        elif pip >= 145 and dip >= 130:
+            extended += 1
+    if bent == 4:
+        return "CLOSED_FIST"
+    if extended:
+        return "NOT_FIST"
+    return "UNKNOWN"
+
+
+def toggle_hand_state(points):
+    """Fist classification only for overhead ON/OFF; None means invalid tracking."""
+    if len(points) != 21 or not all(isfinite(x) for p in points for x in p):
+        return None
+    bent = extended = 0
+    for m in (5,9,13,17):
+        pip = _joint_angle(points[m],points[m+1],points[m+2])
+        dip = _joint_angle(points[m+1],points[m+2],points[m+3])
+        if pip is None or dip is None:
+            return None
+        if pip <= 128 or dip <= 115:
+            bent += 1
+        elif pip >= 145 and dip >= 130:
+            extended += 1
+    # Tolerate one uncertain finger, but never a visibly extended fourth finger.
+    if bent >= 3 and extended == 0:
+        return "CLOSED_FIST"
+    if extended:
+        return "NOT_FIST"
+    return "UNKNOWN"
+
+
+def global_hand_usable(state):
+    # OPEN_HAND/POINTING are also proven non-fists (e.g. existing test/input adapters).
+    return state in ("NOT_FIST","OPEN_HAND","POINTING")
+
+
+def raised_arm(shoulder, elbow, wrist, angle, up, relaxed=False):
+    """Require a bent elbow and an upward forearm near/above shoulder level."""
+    if shoulder is None or up is None or not isfinite(angle):
+        return False
+    if not (55 <= angle <= 125 if relaxed else 65 <= angle <= 115):
+        return False
+    if not all(isfinite(x) for v in (shoulder,elbow,wrist,up) for x in v):
+        return False
+    forearm = _sub(wrist,elbow)
+    axis, vertical = _unit(forearm), _unit(up)
+    length = hypot(*forearm)+hypot(*_sub(elbow,shoulder))
+    if axis is None or vertical is None or length < 1e-8:
+        return False
+    return (_dot(axis,vertical) >= (.30 if relaxed else .50)
+            and _dot(_sub(wrist,shoulder),vertical) >= (-.25 if relaxed else -.12)*length)
+
+
+def head_top_height(shoulder, up, torso_length, face_points=()):
+    """Approximate the top of the head along up, using visible eyes/ears if possible.
+    A shoulder/torso proportion is the fallback when the face is obscured.
+    Return None instead of fabricating a reference from invalid geometry.
+    """
+    if up is None or shoulder is None or not isfinite(torso_length) or torso_length <= 0:
+        return None
+    vertical = _unit(up)
+    if vertical is None or not all(isfinite(x) for x in (*shoulder,*up)):
+        return None
+    heights = [_dot(point,vertical) for point in face_points
+               if len(point)==len(vertical) and all(isfinite(x) for x in point)]
+    if heights:
+        return max(heights)+.12*torso_length
+    return _dot(shoulder,vertical)+.60*torso_length
+
+
+def overhead_arm(wrist, angle, up, head_height, torso_length, relaxed=False):
+    """Only elbow extension and wrist height relative to the head matter."""
+    if (wrist is None or up is None or head_height is None
+            or not all(isfinite(x) for x in (*wrist,*up,angle,head_height,torso_length))
+            or torso_length <= 0):
+        return None
+    vertical = _unit(up)
+    if vertical is None:
+        return None
+    # A small height/angle hysteresis prevents tremor from cancelling an active hold.
+    threshold = head_height-(.06*torso_length if relaxed else 0.)
+    return angle >= (135 if relaxed else 145) and _dot(wrist,vertical) >= threshold
+
+
+def arm_rest(shoulder, elbow, wrist, up):
+    """Arm has been lowered, not merely moved from straight to bent overhead."""
+    if shoulder is None or up is None:
+        return None
+    if not all(isfinite(x) for v in (shoulder,elbow,wrist,up) for x in v):
+        return None
+    vertical = _unit(up)
+    length = hypot(*_sub(elbow,shoulder))+hypot(*_sub(wrist,elbow))
+    if vertical is None or length < 1e-8:
+        return None
+    return (_dot(_sub(wrist,shoulder),vertical) <= -.12*length
+            and _dot(_sub(elbow,shoulder),vertical) <= -.08*length)
+
+
+def dial_angle(points):
+    """Clockwise angle of the palm in display coordinates, independent of translation."""
+    dx, dy = _sub(points[9], points[0])[:2]
+    return degrees(atan2(dx, -dy)) if hypot(dx, dy) >= 10 else None
+
+
+def axial_angle(points):
+    """Estimate axial palm roll from 3D points; undefined when viewing down its axis."""
+    axis = _unit(_sub(points[9], points[0]))
+    if axis is None:
+        return None
+    reference = _cross(axis, (0.,0.,1.))
+    if hypot(*reference) < .25:
+        return None
+    u = _unit(reference)
+    v = _cross(axis, u)
+    across = _sub(points[5], points[17])
+    x, y = _dot(across,u), _dot(across,v)
+    return degrees(atan2(y,x)) if hypot(x,y) > 1e-6 else None
+
+
+def _scale(v, k):
+    return tuple(x*k for x in v)
+
+
+def _add(a, b):
+    return tuple(x+y for x,y in zip(a,b))
+
+
+def _project(v, axis):
+    return _sub(v, _scale(axis, _dot(v,axis)))
+
+
+def _transport(v, start, end):
+    """Rotate a vector by the shortest rotation carrying unit start to unit end."""
+    c = _dot(start,end)
+    if c < -.95:
+        return None  # Near 180 degrees, swing axis not unique.
+    k = _cross(start,end)
+    return _add(_add(v,_cross(k,v)),_scale(_cross(k,_cross(k,v)),1/(1+c)))
+
+
+def torso_frame(left_shoulder, right_shoulder, up):
+    """Right-handed body frame using shoulder line and hip-to-shoulder vector."""
+    if not all(isfinite(x) for v in (left_shoulder,right_shoulder,up) for x in v):
+        return None
+    lateral = _sub(right_shoulder,left_shoulder)
+    if hypot(*lateral) < .08 or hypot(*up) < .08:
+        return None
+    x = _unit(lateral)
+    u = _unit(up)
+    perpendicular = _project(u,x)
+    if hypot(*perpendicular) < .35:
+        return None
+    y = _unit(perpendicular)
+    return x,y,_cross(x,y)
+
+
+def anatomical_rotation(hand, elbow, wrist, body):
+    """Represent palm roll in torso coordinates, with wrist bending compensated.
+    Hand and pose world landmarks have different origins: use directions only.
+    No camera axis enters the calculation.
+    """
+    if body is None or len(hand) != 21 or not all(isfinite(x) for v in (*hand,elbow,wrist) for x in v):
+        return None
+    arm = _sub(wrist,elbow)
+    axis = _unit(arm)
+    # Average the central knuckles rather than relying on a single landmark.
+    knuckles = tuple(sum(hand[i][k] for i in (5,9,13,17))/4 for k in range(3))
+    longitudinal = _sub(knuckles,hand[0])
+    palm_axis = _unit(longitudinal)
+    across = _sub(hand[5],hand[17])
+    if (axis is None or palm_axis is None or hypot(*arm) < .06
+            or hypot(*longitudinal) < .015 or hypot(*across) < .015
+            or _dot(axis,palm_axis) < .30):
+        return None
+    across = _project(across,palm_axis)
+    if hypot(*across) < .012:
+        return None
+    across = _transport(_unit(across),palm_axis,axis)
+    if across is None:
+        return None
+    across = _unit(_project(across,axis))
+    if across is None:
+        return None
+    return (tuple(_dot(axis,b) for b in body),tuple(_dot(across,b) for b in body))
+
+
+def rotation_valid(value):
+    if isinstance(value, tuple):
+        return (len(value) == 2 and all(len(v) == 3 and all(isfinite(x) for x in v)
+                                       and .9 < hypot(*v) < 1.1 for v in value)
+                and abs(_dot(*value)) < .1)
+    return value is not None and isfinite(value)
+
+
+def rotation_step(current, previous):
+    """Signed twist increment; remove the change in forearm direction first."""
+    if isinstance(current,tuple) and isinstance(previous,tuple):
+        axis, across = current
+        old_axis, old_across = previous
+        if _dot(old_axis,axis) < .5:
+            return None  # Too much swing in one frame; rebase without dimming.
+        reference = _transport(old_across,old_axis,axis)
+        if reference is None:
+            return None
+        return degrees(atan2(_dot(axis,_cross(reference,across)),_dot(reference,across)))
+    if isinstance(current,tuple) or isinstance(previous,tuple):
+        return None
+    return angle_delta(current,previous)
+
+
+def elbow_angle_3d(shoulder, elbow, wrist):
+    return _joint_angle(shoulder,elbow,wrist)
+
+
+def hand_large_enough(points, minimum=16):
+    """Guard against distant hands; use several palm dimensions (pixels)."""
+    return (len(points) == 21 and all(isfinite(x) for p in points for x in p)
+            and max(distance(points[a],points[b]) for a,b in
+                    ((0,5),(0,9),(0,13),(0,17),(5,17))) >= minimum)
+
+
+def angle_delta(current, previous):
+    return (current - previous + 180) % 360 - 180
+
+
+def match_hands(wrists, hands):
+    """Mutual nearest wrist matching, rejecting ambiguous overlapping hands.
+    wrists: side -> (pixel wrist, torso scale); hands: list of pixel wrists.
+    """
+    pairs = []
+    for side, (point, scale) in wrists.items():
+        for i, hand in enumerate(hands):
+            d = distance(point, hand)
+            if d <= max(18, .35 * scale):
+                pairs.append((d, side, i, scale))
+    matches = {}
+    for d, side, i, scale in pairs:
+        rivals = [p for p in pairs if p[1] == side or p[2] == i]
+        if all(p[0] - d > max(5, .06 * scale) for p in rivals if p[1:3] != (side,i)):
+            matches[side] = i
+    return matches
+
+
+class Gesture:
+    """Control one lamp by hand gestures, or all lamps by raised-arm posture."""
+    def __init__(self, hold=.8, release=.2, loss=.5, sensitivity=1., reverse=False, global_hold=.5, toggle_hold=1., toggle_grace=.35):
+        self.hold, self.release, self.loss = hold, release, loss
+        self.sensitivity = sensitivity * (-1 if reverse else 1)
+        self.global_hold = global_hold
+        self.toggle_hold = toggle_hold
+        self.toggle_grace = toggle_grace
+        self.reset()
+
+    def reset(self):
+        self.candidate = None
+        self.since = 0.
+        self.locked = None
+        self.arm = None
+        self.adjusting = False
+        self.initial = {}
+        self.rotation = 0.
+        self.filtered = 0.
+        self.previous = None
+        self.open_since = None
+        self.release_since = None
+        self.release_kind = None
+        self.last_seen = None
+        self.blocked = False
+        self.blocked_arm = None
+        self.blocked_global = False
+        self.global_committed = False
+        self.toggle_committed = False
+        self.toggle_result = None
+        self._reset_toggle_hold()
+        self.paused = False
+
+    @property
+    def candidate_hold(self):
+        if self.candidate:
+            if self.candidate[1] == ALL_LAMPS:
+                return self.global_hold
+            if self.candidate[1] == TOGGLE_ALL:
+                return self.toggle_hold
+        return self.hold
+
+    def _reset_toggle_hold(self):
+        self.toggle_elapsed = 0.
+        self.toggle_last_valid = None
+        self.toggle_last_seen = None
+        self.toggle_paused = False
+
+    @property
+    def toggle_prompt(self):
+        progress = min(100,int(100*self.toggle_elapsed/self.toggle_hold))
+        return f"hold fist: {progress}%" + (" (paused)" if self.toggle_paused else "")
+
+    def _update_toggle_hold(self, now, side, valid, lamps):
+        if self.toggle_last_seen is not None and now-self.toggle_last_seen > self.toggle_grace:
+            self._reset_toggle_hold()
+        if not valid:
+            self.toggle_paused = True
+            self.toggle_last_valid = None
+            if self.toggle_last_seen is None:
+                self.candidate = None
+            return
+        self.toggle_paused = False
+        if self.toggle_last_valid is not None:
+            self.toggle_elapsed += max(0.,now-self.toggle_last_valid)
+        self.toggle_last_valid = self.toggle_last_seen = now
+        if self.toggle_elapsed + 1e-9 >= self.toggle_hold:
+            self._toggle_all(side,lamps)
+
+    def _release(self, now, kind):
+        if self.release_kind != kind:
+            self.release_kind, self.release_since = kind, now
+        return now - self.release_since >= self.release
+
+    def _begin(self, data, lamps):
+        self.adjusting = True
+        names = lamps if self.locked == ALL_LAMPS else [self.locked]
+        self.initial = {name: lamps[name].brightness for name in names}
+        self.previous = data["rotation"]
+
+    def _commit_global(self):
+        # Freeze the actual lamp values, discard all pending rotation/filter motion,
+        # and prevent reactivation until the same arm has left the pose.
+        side = self.arm
+        self.reset()
+        self.blocked = True
+        self.blocked_arm = side
+        self.blocked_global = True
+        self.global_committed = True
+
+    def _toggle_all(self, side, lamps):
+        # A mixed group becomes all OFF; a fully off group becomes all ON.
+        turn_on = not any(lamp.on for lamp in lamps.values())
+        for lamp in lamps.values():
+            lamp.on = turn_on
+        self.reset()
+        self.blocked = True
+        self.blocked_arm = side
+        self.toggle_committed = True
+        self.toggle_result = turn_on
+
+    def _pause(self, now):
+        self.paused = True
+        self.previous = None
+        # Drop pending filter motion so returning to tracking cannot change brightness.
+        self.rotation = self.filtered
+        self.open_since = self.release_since = self.release_kind = None
+        if now - self.last_seen >= self.loss:
+            side, global_mode = self.arm, self.locked == ALL_LAMPS
+            self.reset()
+            self.blocked = True
+            self.blocked_arm = side
+            self.blocked_global = global_mode
+
+    def update(self, now, arms, lamps):
+        if self.blocked:
+            # Require the same hand to return to a neutral pose, not the other arm.
+            data = arms.get(self.blocked_arm)
+            if self.toggle_committed:
+                if data and data.get("arm_rest") is True:
+                    if self._release(now,"toggle_rearm"):
+                        self.reset()
+                else:
+                    self.release_kind = self.release_since = None
+                return
+            if data:
+                hand = data.get("hand")
+                # Once global tracking is lost, only a confirmed exit from the arm pose rearms.
+                neutral = data.get("global_sustain") is False if self.blocked_global else (
+                    data["angle"] < 125 or hand == "CLOSED_FIST")
+                if self.global_committed:
+                    # An extended overhead arm is not a lowered arm.
+                    if data.get("arm_rest") is True:
+                        if self._release(now,"global_rearm"):
+                            self.reset()
+                    else:
+                        self.release_kind = self.release_since = None
+                elif neutral:
+                    self.reset()
+            elif self.global_committed:
+                self.release_kind = self.release_since = None
+            return
+        if self.locked:
+            data = arms.get(self.arm)
+            hand = data.get("hand") if data else None
+            rotation = data.get("rotation") if data else None
+            global_mode = self.locked == ALL_LAMPS
+            if data is None:
+                self._pause(now)
+                return
+            if global_mode:
+                # Check the fist before using orientation or any remaining filter motion.
+                if hand == "CLOSED_FIST":
+                    self._commit_global()
+                    return
+                pose = data.get("global_sustain")
+                if pose is None:
+                    self._pause(now)
+                    return
+                if not pose:
+                    self.last_seen = now
+                    self.paused = True
+                    self.previous = None
+                    self.rotation = self.filtered
+                    if self._release(now,"global_end"):
+                        self.reset()
+                    return
+                if not global_hand_usable(hand) or not rotation_valid(rotation):
+                    self._pause(now)
+                    return
+            elif (hand not in ("POINTING","OPEN_HAND","CLOSED_FIST")
+                  or (hand == "OPEN_HAND" and not rotation_valid(rotation))
+                  or (self.adjusting and hand == "POINTING")):
+                self._pause(now)
+                return
+            self.last_seen = now
+            self.paused = False
+            if not global_mode and hand == "CLOSED_FIST":
+                self.previous = None
+                self.rotation = self.filtered
+                self.open_since = None
+                if self._release(now, "fist"):
+                    self.reset()
+                return
+            if not self.adjusting:
+                # Retain the old on/off command, only before dimming starts.
+                if data["angle"] < 125 and hand == "POINTING":
+                    self.open_since = None
+                    if self._release(now, "bend"):
+                        lamps[self.locked].on = not lamps[self.locked].on
+                        self.reset()
+                    return
+                self.release_kind = self.release_since = None
+                if hand == "OPEN_HAND" and rotation_valid(rotation):
+                    if self.open_since is None:
+                        self.open_since = now
+                    if now - self.open_since >= self.release:
+                        self._begin(data, lamps)
+                else:
+                    self.open_since = None
+                return
+            self.release_kind = self.release_since = None
+            if self.previous is None:
+                self.previous = rotation
+                return
+            step = rotation_step(rotation, self.previous)
+            self.previous = rotation
+            if step is None or abs(step) > 65:
+                self.rotation = self.filtered
+                return  # reject implausible single-frame orientation flips
+            self.rotation += step
+            limit = 110 / abs(self.sensitivity)
+            self.rotation = max(-limit, min(limit, self.rotation))
+            self.filtered += .35 * (self.rotation - self.filtered)
+            delta = self.filtered * self.sensitivity
+            shift = max(0, abs(delta)-5) * (1 if delta >= 0 else -1)
+            for name, initial in self.initial.items():
+                lamp = lamps.get(name)
+                if lamp is None:
+                    continue
+                value = max(1, min(100, round(initial + shift)))
+                if value != lamp.brightness:
+                    lamp.brightness = value
+                    lamp.on = True
+                elif global_mode and abs(shift) >= .5:
+                    lamp.on = True  # global adjustment includes already saturated lamps
+            return
+        overhead = [side for side,data in arms.items()
+                    if lamps and data.get("toggle_pose",False)]
+        # Keep an in-progress hold through brief uncertainty; never count unseen time.
+        if self.candidate and self.candidate[1] == TOGGLE_ALL:
+            side = self.candidate[0]
+            other = "left" if side == "right" else "right"
+            data, opposite = arms.get(side,{}), arms.get(other,{})
+            sustain = data.get("toggle_sustain",data.get("toggle_pose"))
+            hand = data.get("toggle_hand")
+            if (not lamps or (self.toggle_last_seen is not None
+                              and now-self.toggle_last_seen > self.toggle_grace)
+                    or any(s != side for s in overhead) or sustain is False
+                    or opposite.get("arm_rest") is False
+                    or hand in ("NOT_FIST","OPEN_HAND","POINTING")):
+                self.candidate = None
+                self._reset_toggle_hold()
+            else:
+                self._update_toggle_hold(now,side,
+                                         sustain is True and opposite.get("arm_rest") is True
+                                         and hand == "CLOSED_FIST",lamps)
+                return
+        raised = [side for side,data in arms.items()
+                  if lamps and data.get("global_eligible",False)]
+        if overhead:
+            # Exactly one overhead arm, closed fist and confirmed lowered other arm.
+            key = None
+            if len(overhead) == 1:
+                side = overhead[0]
+                other = "left" if side == "right" else "right"
+                if (arms[side].get("toggle_hand") == "CLOSED_FIST"
+                        and arms.get(other,{}).get("arm_rest") is True):
+                    key = (side,TOGGLE_ALL)
+        elif raised:
+            # Both arms raised is ambiguous. Wait for one arm and a usable palm orientation.
+            key = ((raised[0],ALL_LAMPS) if len(raised) == 1
+                   and global_hand_usable(arms[raised[0]].get("hand"))
+                   and rotation_valid(arms[raised[0]].get("rotation")) else None)
+        else:
+            viable = [(side,data["target"]) for side,data in arms.items()
+                      if data["eligible"] and data["target"] in lamps
+                      and data.get("hand") in ("POINTING","OPEN_HAND")]
+            key = viable[0] if len(viable) == 1 else None
+        if key != self.candidate:
+            self._reset_toggle_hold()
+            self.candidate, self.since = key, now
+        if key and key[1] == TOGGLE_ALL:
+            self._update_toggle_hold(now,key[0],True,lamps)
+            return
+        hold = self.candidate_hold
+        if key and now - self.since >= hold:
+            self.arm, self.locked = key
+            self.last_seen = now
+            data = arms[self.arm]
+            rotation = data.get("rotation")
+            if (self.locked == ALL_LAMPS or data.get("hand") == "OPEN_HAND") and rotation_valid(rotation):
+                self._begin(data, lamps)

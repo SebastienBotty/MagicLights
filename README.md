@@ -1,0 +1,132 @@
+# Pointing Lights
+
+Pointing Lights est un prototype de contrôle gestuel de l'éclairage à l'aide d'une seule caméra. L'objectif est de pouvoir sélectionner une lampe, régler sa luminosité ou contrôler l'ensemble des lumières sans interrupteur, télécommande ni capteur porté sur soi.
+
+Le projet utilise la détection de la pose du corps et des mains en temps réel avec MediaPipe et OpenCV.
+
+> Le projet est actuellement au stade de prototype : les lampes sont virtuelles et affichées dans le flux vidéo. Aucune ampoule connectée n'est encore pilotée.
+
+## Fonctionnalités
+
+### Contrôle individuel
+
+- **Sélection d'une lampe** : pointer une lampe avec l'index ou la main ouverte pendant environ 0,8 seconde.
+- **Réglage de la luminosité** : ouvrir la main, puis tourner le poignet comme un bouton rotatif pour augmenter ou diminuer l'intensité.
+- **Validation** : fermer le poing pour figer la luminosité et terminer le réglage.
+- **Allumage / extinction** : sélectionner une lampe avec l'index, puis plier le coude avant d'ouvrir la main.
+
+La cible reste verrouillée pendant le réglage, même lorsque le bras ne pointe plus vers la lampe.
+
+### Contrôle de toutes les lampes
+
+- **Luminosité globale** : lever un bras, avant-bras vers le haut et coude fléchi à environ 90°, sans fermer le poing. Maintenir la posture environ 0,5 seconde, puis tourner le poignet.
+- **Verrouillage** : fermer le poing pour conserver les intensités actuelles. Aucun changement supplémentaire n'est appliqué pendant la descente du bras.
+- **Allumage / extinction globale** : lever un seul bras avec un angle au coude d'au moins 145°, placer le poignet au-dessus de la tête et maintenir le poing fermé pendant au moins une seconde. L'autre bras doit rester abaissé et visible.
+
+Si au moins une lampe est allumée, la commande globale éteint toutes les lampes. Dans le cas contraire, elle les allume en conservant leurs niveaux de luminosité précédents.
+
+### Résumé des gestes
+
+| Geste | Action |
+| --- | --- |
+| Pointer avec l'index ou la main ouverte | Sélectionner une lampe |
+| Main ouverte + rotation du poignet | Régler la luminosité de la lampe sélectionnée |
+| Poing fermé | Valider le réglage |
+| Pointer avec l'index puis plier le coude | Allumer ou éteindre la lampe sélectionnée |
+| Bras fléchi à environ 90° + main non fermée + rotation du poignet | Régler la luminosité de toutes les lampes |
+| Bras levé à 145° minimum + poing fermé pendant 1 s | Allumer ou éteindre toutes les lampes |
+
+Après une commande globale validée, il faut abaisser le bras pour réarmer la détection. Aucun nombre précis de doigts levés n'est nécessaire pour le réglage global.
+
+## Détection et stabilité
+
+- Suivi d'une personne et de ses deux mains avec une seule caméra.
+- Estimation des angles articulaires et de la rotation anatomique du poignet en 3D lorsque les données nécessaires sont disponibles.
+- Compensation des changements d'orientation du corps et des mouvements du bras pour limiter les variations involontaires.
+- Fonctionnement prévu de face, de trois quarts et de profil, sous réserve de visibilité des articulations et de la main.
+- Filtrage des petites variations, seuils de maintien et tolérances de posture.
+- Suspension du réglage en cas de perte de suivi ou de geste ambigu, afin d'éviter les changements brusques de luminosité.
+- Traitement vidéo entièrement local pendant l'utilisation.
+
+## Technologies
+
+- **Python** 3.11 / 3.12
+- **MediaPipe** — Pose Landmarker et Hand Landmarker
+- **OpenCV** — capture vidéo et interface de simulation
+- **NumPy** — calculs géométriques et traitement des coordonnées 2D/3D
+
+## Installation
+
+### Prérequis
+
+Python 3.11 ou 3.12 (64 bits), une webcam et une connexion Internet pour installer les dépendances et télécharger les modèles MediaPipe.
+
+Sous Windows, depuis le dossier du projet :
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe main.py --download-model
+.\.venv\Scripts\python.exe main.py
+```
+
+Le téléchargement des modèles n'est nécessaire qu'à la première installation.
+
+### Utilisation du simulateur
+
+| Commande | Action |
+| --- | --- |
+| Clic gauche dans l'image | Ajouter une lampe virtuelle |
+| Clic droit près d'une lampe | Supprimer la lampe |
+| C | Supprimer toutes les lampes |
+| Q ou Échap | Quitter |
+
+### Configuration
+
+Il est possible d'adapter la caméra, sa résolution et la sensibilité de la rotation :
+
+```powershell
+.\.venv\Scripts\python.exe main.py --camera 0 --width 1280 --sensitivity 1.5
+```
+
+L'option `--reverse-rotation` inverse le sens de variation de la luminosité.
+
+La liste complète des paramètres est accessible avec :
+
+```powershell
+.\.venv\Scripts\python.exe main.py --help
+```
+
+## Structure du projet
+
+```text
+.
+├── main.py           # Capture vidéo, suivi et simulateur
+├── geometry.py       # Calculs géométriques et logique des gestes
+├── test_geometry.py  # Tests unitaires
+├── requirements.txt  # Dépendances Python
+└── README.md
+```
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest -v
+```
+
+Les 66 tests unitaires actuels couvrent notamment les calculs géométriques, les rotations du corps et du poignet, le verrouillage des cibles, la perte de suivi et les commandes globales.
+
+## Limites actuelles
+
+- Le ciblage des lampes repose encore sur leur position dans l'image 2D.
+- La rotation 3D est estimée à partir d'une seule caméra. Les occlusions, un éclairage insuffisant ou une main trop éloignée peuvent perturber la détection.
+- Les seuils de reconnaissance et les performances doivent encore être validés en conditions réelles.
+- Les lampes virtuelles ne sont pas sauvegardées entre les sessions.
+- L'intégration avec des ampoules physiques et la compatibilité avec un Raspberry Pi restent à valider.
+
+## Perspectives
+
+- Améliorer la reconnaissance des gestes et la stabilité selon la position de la caméra.
+- Associer les cibles virtuelles aux lampes physiques de la pièce.
+- Intégrer le contrôle d'ampoules connectées.
+- Évaluer les performances sur Raspberry Pi.

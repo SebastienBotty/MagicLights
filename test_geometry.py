@@ -1,0 +1,715 @@
+import math
+import unittest
+from geometry import (elbow_angle, target_for, Gesture, Lamp, hand_state,
+                      dial_angle, axial_angle, angle_delta, match_hands,
+                      anatomical_rotation, torso_frame, rotation_step, hand_large_enough,
+                      elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest, TOGGLE_ALL, toggle_hand_state)
+
+
+def arm(angle=170, target="L1", rotation=0., hand="POINTING"):
+    return {"right":dict(angle=angle,target=target,rotation=rotation,
+                         hand=hand,eligible=angle>=150)}
+
+
+def hand_points(states):
+    points = [(0.,0.,0.) for _ in range(21)]
+    for i, straight in enumerate(states):
+        m = 5+4*i
+        points[m:m+4] = [(i,0,0),(i,1,0),(i,2,0),(i,3,0)] if straight else [
+            (i,0,0),(i,1,0),(i,1,1),(i,0,1)]
+    return points
+
+
+class GeometryTest(unittest.TestCase):
+    def test_angle(self):
+        self.assertAlmostEqual(elbow_angle((0,0),(10,0),(20,0)),180)
+        self.assertAlmostEqual(elbow_angle((0,0),(10,0),(10,10)),90)
+
+    def test_target(self):
+        self.assertEqual(target_for((0,0),(30,0),{"L1":(100,0),"L2":(60,40)}),"L1")
+        self.assertIsNone(target_for((0,0),(30,0),{"behind":(-40,0)}))
+        self.assertIsNone(target_for((0,0),(30,0),{"a":(100,2),"b":(100,3)}))
+
+    def test_hand_states(self):
+        for fingers, expected in [([1]*4,"OPEN_HAND"),([0]*4,"CLOSED_FIST"),
+                                  ([1,0,0,0],"POINTING"),([1,1,0,0],"UNKNOWN")]:
+            self.assertEqual(hand_state(hand_points(fingers)),expected)
+        self.assertEqual(hand_state([(0,0,0)]*21),"UNKNOWN")
+
+    def test_screen_rotation(self):
+        p = [(0,0)]*21
+        p[9] = (0,-30)
+        self.assertEqual(dial_angle(p),0.)
+        p[9] = (30,0)
+        self.assertEqual(dial_angle(p),90.)
+        p = [(x+125,y+44) for x,y in p]
+        self.assertEqual(dial_angle(p),90.)
+        self.assertEqual(angle_delta(-179,179),2)
+        self.assertIsNone(dial_angle([(0,0)]*21))
+
+    def test_axial_rotation(self):
+        p = [(0.,0.,0.)]*21
+        p[9]=(0,1,0)
+        p[5]=(1,0,0)
+        p[17]=(-1,0,0)
+        a = axial_angle(p)
+        p[5]=(0,0,-1)
+        p[17]=(0,0,1)
+        self.assertAlmostEqual(angle_delta(axial_angle(p),a),90)
+        p[9]=(0,0,1)
+        self.assertIsNone(axial_angle(p))
+
+    def test_association_ambiguous(self):
+        self.assertEqual(match_hands({"left":((10,10),100),"right":((100,10),100)},
+                                     [(99,10),(11,10)]),{"left":1,"right":0})
+        self.assertEqual(match_hands({"left":((10,10),100),"right":((12,10),100)},
+                                     [(11,10)]),{})
+        self.assertEqual(match_hands({"left":((0,0),100)},[(200,200)]),{})
+
+
+# Synthetic 3D geometry with the hand and pose in distinct coordinate origins.
+def rotate(v, axis, degrees_):
+    angle = math.radians(degrees_)
+    x,y,z = v
+    c,s = math.cos(angle),math.sin(angle)
+    if axis == "x":
+        return x,c*y-s*z,s*y+c*z
+    if axis == "y":
+        return c*x+s*z,y,-s*x+c*z
+    return c*x-s*y,s*x+c*y,z
+
+
+def palm():
+    p = [(0.,0.,0.)]*21
+    p[5]=(.04,.08,0)
+    p[9]=(.01,.09,0)
+    p[13]=(-.01,.09,0)
+    p[17]=(-.04,.08,0)
+    return p
+
+
+def anatomical(hand=None, forearm=(0,.25,0), transform=lambda p:p):
+    points = palm() if hand is None else hand
+    body = torso_frame(transform((-.2,0,0)),transform((.2,0,0)),transform((0,1,0)))
+    # Hand translation must not affect rotation.
+    points = [tuple(x+d for x,d in zip(transform(p),(12.,-4.,2.))) for p in points]
+    return anatomical_rotation(points,transform((0,0,0)),transform(forearm),body)
+
+
+class AnatomicalTest(unittest.TestCase):
+    def test_body_rotation_invariance(self):
+        initial=anatomical()
+        for yaw in (0,45,90,135,180,270):
+            for pitch in (-40,0,35):
+                frame=anatomical(transform=lambda p:rotate(rotate(p,"y",yaw),"x",pitch))
+                self.assertAlmostEqual(rotation_step(frame,initial),0,places=7)
+
+    def test_twist_from_every_view(self):
+        for yaw in (0,45,90,135,180,270):
+            transform=lambda p:rotate(p,"y",yaw)
+            initial=anatomical(transform=transform)
+            for twist in (-55,-25,25,55):
+                current=anatomical(hand=[rotate(p,"y",twist) for p in palm()],transform=transform)
+                self.assertAlmostEqual(rotation_step(current,initial),twist,places=7)
+
+    def test_arm_swing_without_twist(self):
+        initial=anatomical()
+        for swing in (-40,-20,20,40):
+            frame=anatomical(hand=[rotate(p,"z",swing) for p in palm()],
+                             forearm=rotate((0,.25,0),"z",swing))
+            self.assertAlmostEqual(rotation_step(frame,initial),0,places=7)
+
+    def test_wrist_bend_without_twist(self):
+        initial=anatomical()
+        for bend_axis in ("x","z"):
+            for bend in (-45,45):
+                frame=anatomical(hand=[rotate(p,bend_axis,bend) for p in palm()])
+                self.assertAlmostEqual(rotation_step(frame,initial),0,places=7)
+
+    def test_twist_with_arm_swing_and_body_turn(self):
+        initial=anatomical()
+        hand=[rotate(rotate(p,"y",30),"z",40) for p in palm()]
+        frame=anatomical(hand,rotate((0,.25,0),"z",40),lambda p:rotate(p,"y",85))
+        self.assertAlmostEqual(rotation_step(frame,initial),30,places=7)
+
+    def test_invalid_orientation(self):
+        self.assertIsNone(anatomical(hand=[(0,0,0)]*21))
+        self.assertIsNone(anatomical(forearm=(0,0,0)))
+        self.assertIsNone(anatomical(hand=[rotate(p,"z",120) for p in palm()]))
+        self.assertIsNone(torso_frame((0,0,0),(0,0,0),(0,1,0)))
+        self.assertIsNone(rotation_step(anatomical(hand=[rotate(p,"z",90) for p in palm()],
+                                                 forearm=rotate((0,.25,0),"z",90)),anatomical()))
+
+    def test_palm_pixel_extent(self):
+        self.assertFalse(hand_large_enough([(0,0)]*21))
+        points=[(x*300,y*300) for x,y,z in palm()]
+        self.assertTrue(hand_large_enough(points))
+
+    def test_elbow_3d_foreshortened(self):
+        self.assertAlmostEqual(elbow_angle_3d((0,0,0),(0,0,.2),(0,0,.4)),180)
+
+
+
+class GestureTest(unittest.TestCase):
+    def setUp(self):
+        self.g=Gesture()
+        self.lamps={"L1":Lamp(),"L2":Lamp()}
+
+    def update(self,t,**kwargs):
+        self.g.update(t,arm(**kwargs),self.lamps)
+
+    def select(self):
+        self.update(0)
+        self.update(.9)
+        self.assertEqual(self.g.locked,"L1")
+
+    def open(self):
+        self.select()
+        self.update(1,hand="OPEN_HAND")
+        self.update(1.25,hand="OPEN_HAND")
+        self.assertTrue(self.g.adjusting)
+
+    def test_toggle_on_release(self):
+        self.select()
+        self.update(1,angle=90)
+        self.update(1.3,angle=90)
+        self.assertTrue(self.lamps["L1"].on)
+        self.update(2,angle=90)
+        self.assertTrue(self.lamps["L1"].on)
+
+    def test_direct_open_selects(self):
+        self.update(0,hand="OPEN_HAND")
+        self.update(.9,hand="OPEN_HAND")
+        self.assertTrue(self.g.adjusting)
+        self.assertEqual(self.g.locked,"L1")
+
+    def test_pointing_does_not_dim(self):
+        self.select()
+        self.update(1,rotation=60)
+        self.assertEqual(self.lamps["L1"].brightness,50)
+
+    def test_dimming_and_lock(self):
+        self.open()
+        for i in range(10):
+            self.update(1.3+i*.05,target="L2",rotation=40,hand="OPEN_HAND",angle=90)
+        self.assertTrue(self.lamps["L1"].on)
+        self.assertGreater(self.lamps["L1"].brightness,75)
+        self.assertFalse(self.lamps["L2"].on)
+        value=self.lamps["L1"].brightness
+        self.update(2,rotation=-40,hand="CLOSED_FIST")
+        self.assertEqual(self.lamps["L1"].brightness,value)
+        self.update(2.25,hand="CLOSED_FIST")
+        self.assertIsNone(self.g.locked)
+        self.assertEqual(self.lamps["L1"].brightness,value)
+        self.assertTrue(self.lamps["L1"].on)
+
+    def test_decrease(self):
+        self.open()
+        for i in range(12):
+            self.update(1.3+i*.05,rotation=-40,hand="OPEN_HAND")
+        self.assertLess(self.lamps["L1"].brightness,25)
+
+    def test_jitter_and_open_close_without_turn(self):
+        self.open()
+        self.update(1.3,rotation=3,hand="OPEN_HAND")
+        self.update(1.4,rotation=-3,hand="OPEN_HAND")
+        self.update(1.5,hand="CLOSED_FIST")
+        self.update(1.8,hand="CLOSED_FIST")
+        self.assertEqual(self.lamps["L1"].brightness,50)
+        self.assertFalse(self.lamps["L1"].on)
+
+    def test_tracking_loss_cancels(self):
+        self.open()
+        self.g.update(2,{},self.lamps)
+        self.assertIsNone(self.g.locked)
+        self.assertTrue(self.g.blocked)
+        self.assertFalse(self.lamps["L1"].on)
+
+    def test_partial_tracking_loss_no_jump(self):
+        self.open()
+        self.g.update(1.3,{},self.lamps)
+        self.update(1.4,hand="OPEN_HAND",rotation=80)
+        self.assertEqual(self.lamps["L1"].brightness,50)
+
+    def test_fist_interruption_requires_new_timer(self):
+        self.open()
+        self.update(1.3,hand="CLOSED_FIST")
+        self.update(1.4,hand="UNKNOWN")
+        self.update(1.6,hand="CLOSED_FIST")
+        self.assertTrue(self.g.adjusting)
+        self.update(1.85,hand="CLOSED_FIST")
+        self.assertIsNone(self.g.locked)
+
+    def test_reverse(self):
+        self.g=Gesture(reverse=True)
+        self.open()
+        for i in range(12):
+            self.update(1.3+i*.05,rotation=40,hand="OPEN_HAND")
+        self.assertLess(self.lamps["L1"].brightness,25)
+
+
+    def test_anatomical_dimming_with_body_turn(self):
+        self.update(0,hand="OPEN_HAND",rotation=anatomical())
+        self.update(.9,hand="OPEN_HAND",rotation=anatomical())
+        self.assertTrue(self.g.adjusting)
+        for i in range(10):
+            frame=anatomical(transform=lambda p:rotate(p,"y",i*12))
+            self.update(1+i*.05,hand="OPEN_HAND",rotation=frame)
+        self.assertEqual(self.lamps["L1"].brightness,50)
+        for i in range(10):
+            frame=anatomical([rotate(p,"y",40) for p in palm()],transform=lambda p:rotate(p,"y",120))
+            self.update(1.5+i*.05,hand="OPEN_HAND",rotation=frame)
+        self.assertGreater(self.lamps["L1"].brightness,75)
+        value=self.lamps["L1"].brightness
+        self.update(2,hand="CLOSED_FIST",rotation=None)
+        self.update(2.25,hand="CLOSED_FIST",rotation=None)
+        self.assertEqual(self.lamps["L1"].brightness,value)
+        self.assertIsNone(self.g.locked)
+
+    def test_invalid_rotation_pauses_then_cancels(self):
+        self.open()
+        self.update(1.30,hand="OPEN_HAND",rotation=None)
+        self.assertTrue(self.g.paused)
+        self.update(1.80,hand="OPEN_HAND",rotation=None)
+        self.assertTrue(self.g.blocked)
+        self.assertIsNone(self.g.locked)
+
+    def test_filter_does_not_drift_after_occlusion(self):
+        self.open()
+        self.update(1.3,hand="OPEN_HAND",rotation=50)
+        value=self.lamps["L1"].brightness
+        self.update(1.35,hand="UNKNOWN",rotation=None)
+        for i in range(6):
+            self.update(1.4+i*.05,hand="OPEN_HAND",rotation=80)
+        self.assertEqual(self.lamps["L1"].brightness,value)
+
+    def test_unknown_does_not_toggle(self):
+        self.select()
+        self.update(1,hand="UNKNOWN",angle=90)
+        self.update(1.3,hand="UNKNOWN",angle=90)
+        self.assertFalse(self.lamps["L1"].on)
+
+    def test_loss_rearm_same_arm(self):
+        self.open()
+        self.g.update(2,{},self.lamps)
+        self.g.update(2.1,{"left":arm(angle=90)["right"]},self.lamps)
+        self.assertTrue(self.g.blocked)
+        self.update(2.2,hand="CLOSED_FIST")
+        self.assertFalse(self.g.blocked)
+
+
+def global_arm(rotation=0.,hand="NOT_FIST",eligible=True,sustain=True,side="right",rest=None):
+    return {side:dict(angle=90,target=None,rotation=rotation,hand=hand,eligible=False,
+                      global_eligible=eligible,global_sustain=sustain,
+                      arm_rest=(sustain is False if rest is None else rest))}
+
+
+class GlobalGestureTest(unittest.TestCase):
+    def setUp(self):
+        self.g=Gesture()
+        self.lamps={"L1":Lamp(on=True,brightness=25),"L2":Lamp(on=False,brightness=60)}
+
+    def update(self,t,**kwargs):
+        self.g.update(t,global_arm(**kwargs),self.lamps)
+
+    def start(self):
+        self.update(0)
+        self.update(.3)
+        self.assertIsNone(self.g.locked)
+        self.update(.51)
+        self.assertEqual(self.g.locked,ALL_LAMPS)
+        self.assertTrue(self.g.adjusting)
+
+    def test_raised_arm_geometry(self):
+        self.assertTrue(raised_arm((0,0), (1,0), (1,-1), 90,(0,-1)))
+        self.assertFalse(raised_arm((0,0),(0,1),(1,1),90,(0,-1)))
+        self.assertFalse(raised_arm((0,0),(1,0),(1,-1),150,(0,-1)))
+        self.assertTrue(raised_arm((0,0,0),(1,0,0),(1,1,0),90,(0,1,0)))
+        self.assertFalse(raised_arm((0,0,0),(1,0,0),(1,1,0),50,(0,1,0)))
+
+    def test_global_increases_both_preserving_initial_difference(self):
+        self.start()
+        self.assertFalse(self.lamps["L2"].on)
+        for i in range(12):
+            self.update(.6+i*.05,rotation=25)
+        self.assertGreater(self.lamps["L1"].brightness,40)
+        self.assertEqual(self.lamps["L2"].brightness-self.lamps["L1"].brightness,35)
+        self.assertTrue(all(lamp.on for lamp in self.lamps.values()))
+
+    def test_global_decrease_and_clamp(self):
+        self.start()
+        for i in range(12):
+            self.update(.6+i*.05,rotation=-40)
+        self.assertEqual(self.lamps["L1"].brightness,1)
+        self.assertLess(self.lamps["L2"].brightness,35)
+
+    def test_no_activation_with_wrong_pose(self):
+        self.update(0,eligible=False)
+        self.update(1,eligible=False)
+        self.assertIsNone(self.g.locked)
+        self.update(1.1,hand="OPEN_HAND",eligible=False,sustain=False)
+        self.update(2,hand="OPEN_HAND",eligible=False,sustain=False)
+        self.assertIsNone(self.g.locked)
+
+    def test_fist_commits_and_discards_filter_motion(self):
+        self.start()
+        self.update(.6,rotation=35)
+        levels=[l.brightness for l in self.lamps.values()]
+        self.update(.65,hand="CLOSED_FIST",rotation=-40)
+        self.assertTrue(self.g.global_committed)
+        self.assertTrue(self.g.blocked)
+        for i in range(20):
+            self.update(.7+i*.05,hand="NOT_FIST",rotation=80)
+        self.assertEqual([l.brightness for l in self.lamps.values()],levels)
+        self.assertIsNone(self.g.locked)
+        self.assertTrue(self.g.global_committed)
+
+    def test_only_visible_non_fist_can_activate(self):
+        for state in ("NOT_FIST","OPEN_HAND","POINTING"):
+            self.g.reset()
+            self.update(0,hand=state)
+            self.update(.6,hand=state)
+            self.assertEqual(self.g.locked,ALL_LAMPS)
+        for state in (None,"UNKNOWN","CLOSED_FIST"):
+            self.g.reset()
+            self.update(0,hand=state)
+            self.update(.6,hand=state)
+            self.assertIsNone(self.g.locked)
+
+    def test_binary_fist_classifier(self):
+        for fingers,expected in [([1]*4,"NOT_FIST"),([0]*4,"CLOSED_FIST"),
+                                 ([1,0,0,0],"NOT_FIST"),([1,1,0,0],"NOT_FIST")]:
+            self.assertEqual(global_hand_state(hand_points(fingers)),expected)
+        self.assertEqual(global_hand_state([(0.,0.,0.)]*21),"UNKNOWN")
+
+    def test_closing_ambiguity_freezes_then_fist_commits(self):
+        self.start()
+        self.update(.6,rotation=40)
+        values=[l.brightness for l in self.lamps.values()]
+        self.update(.65,hand="UNKNOWN",rotation=50)
+        self.assertTrue(self.g.paused)
+        self.update(.7,hand="CLOSED_FIST",rotation=60)
+        self.assertTrue(self.g.global_committed)
+        self.assertEqual([l.brightness for l in self.lamps.values()],values)
+
+    def test_commit_requires_stable_lowering_of_same_arm(self):
+        self.start()
+        self.update(.6,hand="CLOSED_FIST")
+        self.update(.7,side="left",eligible=False,sustain=False)
+        self.assertTrue(self.g.global_committed)
+        self.update(.8,eligible=False,sustain=False)
+        self.update(.85,sustain=True)
+        self.update(1.0,eligible=False,sustain=False)
+        self.assertTrue(self.g.global_committed)
+        self.update(1.1,sustain=None)
+        self.update(1.4,eligible=False,sustain=False)
+        self.assertTrue(self.g.global_committed)
+        self.update(1.65,eligible=False,sustain=False)
+        self.assertFalse(self.g.blocked)
+        self.update(1.7)
+        self.update(2.3)
+        self.assertEqual(self.g.locked,ALL_LAMPS)
+
+    def test_rotation_missing_pauses_even_with_arm_raised(self):
+        self.start()
+        self.update(.6,rotation=20)
+        levels=[l.brightness for l in self.lamps.values()]
+        self.update(.65,rotation=None)
+        self.assertTrue(self.g.paused)
+        self.update(.8,rotation=80)
+        self.assertEqual([l.brightness for l in self.lamps.values()],levels)
+        self.assertEqual(self.g.locked,ALL_LAMPS)
+
+    def test_unknown_arm_pose_pauses_not_rearms(self):
+        self.start()
+        self.update(.7,sustain=None)
+        self.assertTrue(self.g.paused)
+        self.update(1.2,sustain=None)
+        self.assertTrue(self.g.blocked)
+        self.update(1.3,sustain=None)
+        self.assertTrue(self.g.blocked)
+        self.update(1.4,sustain=False,eligible=False)
+        self.assertFalse(self.g.blocked)
+
+    def test_fingers_do_not_affect_anatomical_rotation(self):
+        original=palm()
+        changed=original.copy()
+        for i in (1,2,3,4,6,7,8,10,11,12,14,15,16,18,19,20):
+            changed[i]=(.01*i,.02*i,-.03*i)
+        self.assertEqual(anatomical(original),anatomical(changed))
+
+    def test_lowering_arm_stops(self):
+        self.start()
+        self.update(.6,rotation=30)
+        levels=[l.brightness for l in self.lamps.values()]
+        self.update(.65,sustain=False,rotation=-40)
+        self.update(.9,sustain=False,rotation=-40)
+        self.assertEqual([l.brightness for l in self.lamps.values()],levels)
+        self.assertIsNone(self.g.locked)
+
+    def test_loss_does_not_restart_held_global_gesture(self):
+        self.start()
+        self.g.update(1.1,{},self.lamps)
+        self.assertTrue(self.g.blocked)
+        self.update(1.2)
+        self.update(2)
+        self.assertTrue(self.g.blocked)
+        self.update(2.1,hand="CLOSED_FIST")
+        self.assertTrue(self.g.blocked)
+        self.update(2.2,eligible=False,sustain=False)
+        self.assertFalse(self.g.blocked)
+        self.update(2.3)
+        self.update(2.9)
+        self.assertEqual(self.g.locked,ALL_LAMPS)
+
+    def test_global_priority_and_ambiguity(self):
+        self.g.update(0,{**global_arm(),**{"left":arm()["right"]}},self.lamps)
+        self.g.update(.6,{**global_arm(),**{"left":arm()["right"]}},self.lamps)
+        self.assertEqual(self.g.locked,ALL_LAMPS)
+        self.g.reset()
+        both={**global_arm(),**global_arm(side="left")}
+        self.g.update(1,both,self.lamps)
+        self.g.update(2,both,self.lamps)
+        self.assertIsNone(self.g.locked)
+
+    def test_global_anatomical_roll(self):
+        self.update(0,rotation=anatomical())
+        self.update(.6,rotation=anatomical())
+        for i in range(8):
+            sample=anatomical(transform=lambda p:rotate(p,"y",i*20))
+            self.update(.7+i*.05,rotation=sample)
+        self.assertEqual(self.lamps["L1"].brightness,25)
+        self.assertEqual(self.lamps["L2"].brightness,60)
+        for i in range(10):
+            sample=anatomical([rotate(p,"y",25) for p in palm()],transform=lambda p:rotate(p,"y",140))
+            self.update(1.1+i*.05,rotation=sample)
+        self.assertGreater(self.lamps["L1"].brightness,40)
+        self.assertEqual(self.lamps["L2"].brightness-self.lamps["L1"].brightness,35)
+
+    def test_empty_lamps(self):
+        self.lamps.clear()
+        self.update(0)
+        self.update(1)
+        self.assertIsNone(self.g.locked)
+
+    def test_individual_selection_remains_individual(self):
+        self.g.update(0,arm(),self.lamps)
+        self.g.update(.9,arm(),self.lamps)
+        self.assertEqual(self.g.locked,"L1")
+        self.g.update(1,global_arm(),self.lamps)
+        self.assertEqual(self.g.locked,"L1")
+        self.assertEqual(self.lamps["L2"].brightness,60)
+
+
+
+def toggle_arm(overhead=True,rest=False,side="right",hand="CLOSED_FIST",sustain=None):
+    return {side:dict(angle=170,target=None,rotation=None,hand=hand,eligible=False,
+                      global_eligible=False,global_sustain=False,
+                      toggle_pose=overhead,toggle_sustain=overhead if sustain is None else sustain,arm_rest=rest,toggle_hand=hand)}
+
+
+def toggle_with_other_arm(**kwargs):
+    active=toggle_arm(**kwargs)
+    side=kwargs.get("side","right")
+    other="left" if side=="right" else "right"
+    return {**active,**toggle_arm(overhead=False,rest=True,side=other)}
+
+
+class ToggleAllTest(unittest.TestCase):
+    def setUp(self):
+        self.g=Gesture()
+        self.lamps={"L1":Lamp(on=True,brightness=25),"L2":Lamp(on=False,brightness=60)}
+
+    def update(self,t,**kwargs):
+        self.g.update(t,toggle_with_other_arm(**kwargs),self.lamps)
+
+    def toggle(self,start=0,**kwargs):
+        for i in range(10):
+            self.update(start+i*.1,**kwargs)
+        self.assertFalse(self.g.toggle_committed)
+        self.update(start+1.,**kwargs)
+        self.assertTrue(self.g.toggle_committed)
+
+    def test_pose_geometry(self):
+        # Same head height, arm orientation and lateral wrist location irrelevant.
+        self.assertTrue(overhead_arm((.1,-2),174,(0,-1),1.2,1.))
+        self.assertTrue(overhead_arm((2,-1.82),145,(0,-1),1.2,1.))
+        self.assertFalse(overhead_arm((2,-1.82),144,(0,-1),1.2,1.))
+        self.assertFalse(overhead_arm((1,-1.8),90,(0,-1),1.2,1.))
+        self.assertFalse(overhead_arm((2,0),180,(0,-1),1.2,1.))
+        self.assertFalse(overhead_arm((0,2),180,(0,-1),1.2,1.))
+        self.assertTrue(overhead_arm((1,2,1),145,(0,1,0),1.2,1.))
+        self.assertFalse(overhead_arm((0,.2,2),180,(0,1,0),1.2,1.))
+        self.assertIsNone(overhead_arm((0,2),180,(0,-1),None,1.))
+        self.assertTrue(overhead_arm((2,-1.15),135,(0,-1),1.2,1.,relaxed=True))
+        self.assertFalse(overhead_arm((2,-1.15),145,(0,-1),1.2,1.))
+        self.assertTrue(arm_rest((0,0),(0,1),(0,2),(0,-1)))
+        self.assertFalse(arm_rest((0,0),(0,-1),(1,-1),(0,-1)))
+        self.assertIsNone(arm_rest(None,(0,-1),(1,-1),(0,-1)))
+
+    def test_head_reference_fallback_and_face(self):
+        self.assertAlmostEqual(head_top_height((0,0),(0,-1),100),60)
+        self.assertAlmostEqual(head_top_height((0,0),(0,-1),100,[(5,-40),(10,-45)]),57)
+        self.assertIsNone(head_top_height((0,0),(0,0),100))
+        self.assertIsNone(head_top_height(None,(0,-1),100))
+
+    def test_pose_independent_of_camera_angle(self):
+        for yaw in (0,45,90,180):
+            for pitch in (-30,0,40):
+                transform=lambda p:rotate(rotate(p,"y",yaw),"x",pitch)
+                up=transform((0,1,0))
+                head=head_top_height(transform((0,0,0)),up,1.,[transform((.1,.5,0))])
+                self.assertTrue(overhead_arm(transform((1,1.2,.7)),145,up,head,1.))
+                self.assertFalse(overhead_arm(transform((1,.2,.7)),145,up,head,1.))
+
+    def test_mixed_group_off_and_previous_brightness_preserved(self):
+        self.toggle()
+        self.assertFalse(any(l.on for l in self.lamps.values()))
+        self.assertEqual([l.brightness for l in self.lamps.values()],[25,60])
+
+    def test_all_off_turns_all_on(self):
+        for lamp in self.lamps.values():
+            lamp.on=False
+        self.toggle(side="left")
+        self.assertTrue(all(l.on for l in self.lamps.values()))
+
+    def test_no_repeat_and_no_dimming_on_descent(self):
+        self.toggle()
+        for i in range(10):
+            self.update(1+i*.15,hand="UNKNOWN" if i%2 else "CLOSED_FIST")
+        self.g.update(3.1,global_arm(),self.lamps)
+        self.g.update(4,global_arm(rotation=50),self.lamps)
+        self.assertFalse(any(l.on for l in self.lamps.values()))
+        self.assertEqual([l.brightness for l in self.lamps.values()],[25,60])
+        self.assertTrue(self.g.toggle_committed)
+        self.update(4.1,overhead=False,rest=True)
+        self.update(4.35,overhead=False,rest=True)
+        self.assertFalse(self.g.blocked)
+        self.toggle(start=5)
+        self.assertTrue(all(l.on for l in self.lamps.values()))
+
+    def test_same_arm_and_stable_rest_required(self):
+        self.toggle()
+        self.g.update(1.1,toggle_arm(overhead=False,rest=True,side="left"),self.lamps)
+        self.g.update(1.3,toggle_arm(overhead=False,rest=True,side="left"),self.lamps)
+        self.assertTrue(self.g.blocked)
+        self.update(1.4,overhead=False,rest=True)
+        self.g.update(1.5,{},self.lamps)
+        self.update(1.8,overhead=False,rest=True)
+        self.assertTrue(self.g.blocked)
+        self.update(2.05,overhead=False,rest=True)
+        self.assertFalse(self.g.blocked)
+
+    def test_both_arms_ambiguous_and_empty_group(self):
+        for i,state in enumerate(("OPEN_HAND","CLOSED_FIST","UNKNOWN","CLOSED_FIST")):
+            both={**toggle_arm(hand=state),**toggle_arm(side="left",hand=state)}
+            self.g.update(i*.2,both,self.lamps)
+            self.g.update(i*.2+.1,both,self.lamps)
+        self.assertIsNone(self.g.candidate)
+        self.assertTrue(self.lamps["L1"].on)
+        self.lamps.clear()
+        self.update(2)
+        self.update(3)
+        self.assertIsNone(self.g.candidate)
+
+    def test_brief_uncertainty_pauses_without_counting(self):
+        for t in (0,.1,.2,.3,.4):
+            self.update(t)
+        self.update(.5,hand="UNKNOWN")
+        self.assertTrue(self.g.toggle_paused)
+        self.assertAlmostEqual(self.g.toggle_elapsed,.4)
+        self.update(.6)
+        for t in (.7,.8,.9,1.,1.1):
+            self.update(t)
+        self.assertFalse(self.g.toggle_committed)
+        self.update(1.2)
+        self.assertTrue(self.g.toggle_committed)
+
+    def test_gap_between_frames_resets(self):
+        self.update(0)
+        self.update(.2)
+        self.update(1)
+        self.assertAlmostEqual(self.g.toggle_elapsed,0)
+        self.assertFalse(self.g.toggle_committed)
+        for t in (1.2,1.4,1.6,1.8,2.0):
+            self.update(t)
+        self.assertTrue(self.g.toggle_committed)
+
+    def test_open_hand_resets_hold(self):
+        for t in (0,.2,.4,.6,.8):
+            self.update(t)
+        self.update(.9,hand="OPEN_HAND")
+        self.assertIsNone(self.g.candidate)
+        self.assertFalse(self.g.toggle_committed)
+        self.toggle(start=1.)
+
+    def test_missing_hand_cannot_start(self):
+        for i in range(15):
+            self.update(i*.1,hand=None)
+        self.assertIsNone(self.g.candidate)
+        self.assertFalse(self.g.toggle_committed)
+
+    def test_other_arm_must_be_observed_low(self):
+        for i in range(15):
+            self.g.update(i*.1,toggle_arm(),self.lamps)
+        self.assertIsNone(self.g.candidate)
+        self.toggle(start=2.)
+
+    def test_reject_other_bent_arm(self):
+        for i in range(15):
+            arms={**toggle_arm(),**global_arm(side="left")}
+            self.g.update(i*.1,arms,self.lamps)
+        self.assertFalse(self.g.toggle_committed)
+        self.assertIsNone(self.g.locked)
+
+    def test_relaxed_angle_allowed_after_strict_start(self):
+        self.update(0)
+        for i in range(1,11):
+            self.update(i*.1,overhead=False,sustain=True)
+        self.assertTrue(self.g.toggle_committed)
+
+    def test_relaxed_angle_never_starts_hold(self):
+        for i in range(15):
+            self.update(i*.1,overhead=False,sustain=True)
+        self.assertIsNone(self.g.candidate)
+        self.assertFalse(self.g.toggle_committed)
+
+    def test_other_raised_during_hold_cancels(self):
+        self.update(0)
+        self.update(.2)
+        both={**toggle_arm(),**toggle_arm(side="left")}
+        self.g.update(.3,both,self.lamps)
+        self.assertIsNone(self.g.candidate)
+        self.assertFalse(self.g.toggle_committed)
+
+    def test_classifier_accepts_tracked_uncertain_not_invalid(self):
+        self.assertEqual(toggle_hand_state(hand_points([1]*4)),"NOT_FIST")
+        self.assertEqual(toggle_hand_state(hand_points([0]*4)),"CLOSED_FIST")
+        p=hand_points([1]*4)
+        for m in (5,9,13,17):
+            x=p[m][0]
+            p[m+2]=(x,1.65,.76)
+            p[m+3]=(x,2.30,1.52)
+        self.assertEqual(toggle_hand_state(p),"UNKNOWN")
+        mixed=hand_points([0]*4)
+        mixed[17:21]=p[17:21]
+        self.assertEqual(toggle_hand_state(mixed),"CLOSED_FIST")
+        self.assertEqual(toggle_hand_state(hand_points([0,0,0,1])),"NOT_FIST")
+        self.assertIsNone(toggle_hand_state([(0.,0.,0.)]*21))
+
+    def test_dim_commit_prevents_overhead_toggle_until_lowered(self):
+        self.g.update(0,global_arm(),self.lamps)
+        self.g.update(.6,global_arm(),self.lamps)
+        self.g.update(.7,global_arm(hand="CLOSED_FIST"),self.lamps)
+        self.assertTrue(self.g.global_committed)
+        for i in range(15):
+            self.update(.8+i*.1)
+        self.assertTrue(self.g.global_committed)
+        self.assertTrue(self.lamps["L1"].on)
+        self.update(2.4,overhead=False,rest=True)
+        self.update(2.65,overhead=False,rest=True)
+        self.assertFalse(self.g.blocked)
+
+
+if __name__ == "__main__":
+    unittest.main()
