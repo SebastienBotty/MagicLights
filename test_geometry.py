@@ -3,7 +3,7 @@ import unittest
 from geometry import (elbow_angle, target_for, Gesture, Lamp, hand_state,
                       dial_angle, axial_angle, angle_delta, match_hands,
                       anatomical_rotation, torso_frame, rotation_step, hand_large_enough,
-                      elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest, TOGGLE_ALL, toggle_hand_state)
+                      elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest, arm_posture, TOGGLE_ALL, toggle_hand_state)
 
 
 def arm(angle=170, target="L1", rotation=0., hand="POINTING"):
@@ -326,6 +326,17 @@ class GlobalGestureTest(unittest.TestCase):
         self.assertFalse(raised_arm((0,0),(1,0),(1,-1),150,(0,-1)))
         self.assertTrue(raised_arm((0,0,0),(1,0,0),(1,1,0),90,(0,1,0)))
         self.assertFalse(raised_arm((0,0,0),(1,0,0),(1,1,0),50,(0,1,0)))
+
+    def test_partial_body_posture_uses_depth_from_every_side(self):
+        points = ((0,0,0), (0,.21,.13125), (0,.06,.37125))
+        projection = [point[:2] for point in points]
+        self.assertFalse(arm_posture(projection, 90)[0])
+        for yaw in range(0, 360, 45):
+            with self.subTest(yaw=yaw):
+                world = [rotate(point, "y", yaw) for point in points]
+                projection = [point[:2] for point in world]
+                angle = elbow_angle_3d(*world)
+                self.assertEqual(arm_posture(projection, angle, world), (True, True, False))
 
     def test_global_increases_both_preserving_initial_difference(self):
         self.start()

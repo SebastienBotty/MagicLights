@@ -203,6 +203,16 @@ def arm_rest(shoulder, elbow, wrist, up):
             and _dot(_sub(elbow,shoulder),vertical) <= -.08*length)
 
 
+def arm_posture(arm, angle, world_arm=None, body_up=None):
+    """Return the raised, sustained, and lowered states of a tracked arm."""
+    points, up = arm, (0.,-1.)
+    if world_arm is not None:
+        points, up = world_arm, body_up if body_up is not None else (0.,-1.,0.)
+    return (raised_arm(*points, angle, up),
+            raised_arm(*points, angle, up, relaxed=True),
+            arm_rest(*points, up))
+
+
 def dial_angle(points):
     """Clockwise angle of the palm in display coordinates, independent of translation."""
     dx, dy = _sub(points[9], points[0])[:2]

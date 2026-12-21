@@ -5,7 +5,7 @@ from math import isfinite, hypot
 import urllib.request
 from pathlib import Path
 
-from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, raised_arm, overhead_arm, head_top_height, arm_rest, distance, elbow_angle, target_for,
+from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, arm_posture, overhead_arm, head_top_height, distance, elbow_angle, target_for,
                       hand_state, toggle_hand_state, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
                       anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough)
 
@@ -182,10 +182,13 @@ def run(args):
                         elbow, wrist = px(e),px(r)
                         shoulder = px(s) if visible(s,wrist_conf) else None
                         angle = elbow_angle(shoulder,elbow,wrist) if shoulder else 180.
+                        world_arm = None
                         if pose_world is not None and shoulder is not None:
-                            angle3d = elbow_angle_3d(pose_world[s],pose_world[e],pose_world[r])
+                            points3d = (pose_world[s],pose_world[e],pose_world[r])
+                            angle3d = elbow_angle_3d(*points3d)
                             if angle3d is not None and isfinite(angle3d):
                                 angle = angle3d
+                                world_arm = points3d
                         # For selection only, require shoulder and a non-vertical-low arm.
                         hips = [px(i)[1] for i in (hip, 24 if hip == 23 else 23) if visible(i,.30)]
                         eligible = (shoulder is not None and angle >= args.angle
@@ -196,12 +199,8 @@ def run(args):
                         global_eligible, global_sustain = False, None
                         toggle_pose, toggle_sustain, rest_pose = False, None, None
                         if shoulder is not None:
-                            if pose_world is not None and body is not None:
-                                pose_args = (pose_world[s],pose_world[e],pose_world[r],angle,body[1])
-                            else:
-                                pose_args = (shoulder,elbow,wrist,angle,(0.,-1.))
-                            global_eligible = raised_arm(*pose_args)
-                            global_sustain = raised_arm(*pose_args,relaxed=True)
+                            global_eligible, global_sustain, rest_pose = arm_posture(
+                                (shoulder,elbow,wrist),angle,world_arm,body[1] if body else None)
                             # ON/OFF no longer checks the orientation of either arm segment.
                             if pose_world is not None and body is not None and head3d is not None:
                                 overhead_args = (pose_world[r],angle,body[1],head3d,torso3d)
@@ -209,7 +208,6 @@ def run(args):
                                 overhead_args = (wrist,angle,(0.,-1.),head2d,torso_scale)
                             toggle_pose = overhead_arm(*overhead_args) is True
                             toggle_sustain = overhead_arm(*overhead_args,relaxed=True)
-                            rest_pose = arm_rest(*pose_args[:3],pose_args[4])
                         arms[side] = dict(angle=angle,target=name,eligible=eligible,
                                           global_eligible=global_eligible,global_sustain=global_sustain,
                                           toggle_pose=toggle_pose,toggle_sustain=toggle_sustain,arm_rest=rest_pose)

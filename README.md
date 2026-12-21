@@ -43,8 +43,8 @@ Après une commande globale validée, il faut abaisser le bras pour réarmer la 
 - Suivi d'une personne et de ses deux mains avec une seule caméra.
 - Estimation des angles articulaires et de la rotation anatomique du poignet en 3D lorsque les données nécessaires sont disponibles.
 - Compensation des changements d'orientation du corps et des mouvements du bras pour limiter les variations involontaires.
-- Le réglage de la luminosité fonctionne avec les hanches hors champ si l’épaule, le coude, le poignet et la main du bras actif restent suivis. La rotation est alors mesurée dans le repère de la caméra, avec une compensation réduite des mouvements du corps.
-- Fonctionnement prévu de face, de trois quarts et de profil, sous réserve de visibilité des articulations et de la main.
+- Pour le réglage de la luminosité, il suffit que l'épaule, le coude, le poignet et la main du bras actif restent suivis. Quand les hanches sont hors champ, la posture du bras et la rotation du poignet sont estimées en 3D dans le repère de la caméra, avec une compensation réduite des mouvements du corps.
+- La posture du bras peut être reconnue de face, de trois quarts, de profil et de dos lorsque MediaPipe suit les articulations et la main. Utiliser le bras le plus visible si l'autre est masqué.
 - Filtrage des petites variations, seuils de maintien et tolérances de posture.
 - Suspension du réglage en cas de perte de suivi ou de geste ambigu, afin d'éviter les changements brusques de luminosité.
 - Traitement vidéo entièrement local pendant l'utilisation.
