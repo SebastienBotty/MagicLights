@@ -6,6 +6,7 @@ ALL_LAMPS = "ALL"
 TOGGLE_ALL = "TOGGLE_ALL"
 TOGGLE_HANDS = ("CLOSED_FIST","SHAKA")
 DEFAULT_TOGGLE_HOLD = .5
+DEFAULT_POINTING_TOLERANCE = 18.0
 
 
 def distance(a, b):
@@ -22,7 +23,7 @@ def elbow_angle(shoulder, elbow, wrist):
     return degrees(acos(max(-1.0, min(1.0, cosine))))
 
 
-def target_for(elbow, wrist, targets, tolerance=12.0, margin=4.0):
+def target_for(elbow, wrist, targets, tolerance=DEFAULT_POINTING_TOLERANCE, margin=4.0):
     """Compare projected rays in pixel coordinates. Ignore targets behind wrist.
     Return no target when two candidate angles are too similar."""
     dx, dy = wrist[0] - elbow[0], wrist[1] - elbow[1]

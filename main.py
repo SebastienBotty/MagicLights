@@ -6,7 +6,7 @@ import urllib.request
 from pathlib import Path
 
 from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, TOGGLE_HANDS, DEFAULT_TOGGLE_HOLD, arm_posture, arm_points_away_from_rest, camera_vertical,
-                      overhead_arm, head_top_height, pointing_height_ok, distance, elbow_angle, target_for,
+                      overhead_arm, head_top_height, pointing_height_ok, distance, elbow_angle, target_for, DEFAULT_POINTING_TOLERANCE,
                       hand_state, toggle_observation, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
                       anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough)
 
@@ -677,7 +677,8 @@ def main():
     parser.add_argument("--toggle-grace",type=float,default=.35,help="Maximum tolerated uncertainty; paused time does not count.")
     parser.add_argument("--global-hold",type=float,default=0.5,help="Seconds to hold raised bent-arm pose.")
     parser.add_argument("--angle",type=float,default=150)
-    parser.add_argument("--tolerance",type=float,default=12)
+    parser.add_argument("--tolerance",type=float,default=DEFAULT_POINTING_TOLERANCE,
+                        help="Maximum angle from the pointing direction in degrees (default: %(default)s).")
     parser.add_argument("--confidence",type=float,default=0.6)
     parser.add_argument("--no-mirror",action="store_true")
     parser.add_argument("--rotation-mode",choices=["anatomical","dial","axial"],default="anatomical")

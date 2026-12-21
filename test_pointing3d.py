@@ -1,3 +1,4 @@
+from math import radians, tan
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,7 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from geometry import Gesture, Lamp, arm_points_away_from_rest
+from geometry import Gesture, Lamp, arm_points_away_from_rest, target_for
 from pointing3d import Room, spatial_target
 
 
@@ -82,6 +83,12 @@ class RoomTest(unittest.TestCase):
     def test_ambiguous_and_behind_lamps_are_ignored(self):
         self.assertIsNone(spatial_target((0,0,0),(0,0,1),{"L1":(0,0,3),"L2":(.1,0,4)}))
         self.assertIsNone(spatial_target((0,0,0),(0,0,1),{"L1":(0,0,.5)}))
+
+    def test_pointing_zone_defaults_to_eighteen_degrees_in_2d_and_3d(self):
+        for angle, expected in ((17.9,"L1"),(18.1,None)):
+            offset = tan(radians(angle))
+            self.assertEqual(target_for((0,0),(30,0),{"L1":(130,100*offset)}),expected)
+            self.assertEqual(spatial_target((0,0,0),(0,0,1),{"L1":(offset,0,2)}),expected)
 
     def test_downward_pointing_is_distinct_from_arm_at_rest(self):
         self.assertTrue(arm_points_away_from_rest((0,0,0),(.4,.25,.1),(0,-1,0)))

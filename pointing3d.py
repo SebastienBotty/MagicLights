@@ -8,6 +8,8 @@ from tempfile import NamedTemporaryFile
 import cv2
 import numpy as np
 
+from geometry import DEFAULT_POINTING_TOLERANCE
+
 
 def coordinates(text):
     values = tuple(float(part.replace(",",".")) for part in text.split())
@@ -216,7 +218,7 @@ class Room:
         return self.rays((base,tip))*depths[:,None]
 
 
-def spatial_target(start, tip, targets, tolerance=12., margin=4.):
+def spatial_target(start, tip, targets, tolerance=DEFAULT_POINTING_TOLERANCE, margin=4.):
     """Return the unambiguous lamp lying ahead of a pointing ray in 3D."""
     direction = np.asarray(tip,dtype=np.float64)-start
     length = np.linalg.norm(direction)
