@@ -102,6 +102,26 @@ La valeur par défaut est 0°. En vue plongeante, la sélection tient compte de 
 
 ### Pointage 3D dans la pièce
 
+#### Configuration avec des points mesurés
+
+Choisir un coin du sol comme origine. Orienter X et Y le long des murs et Z vers le haut. Vu du dessus, passer de X à Y dans le sens inverse des aiguilles d'une montre. Mesurer au moins six repères visibles, en mélangeant des points au sol et en hauteur. Les angles du plafond peuvent être hors champ. Utiliser par exemple quatre repères au sol et deux pastilles à des hauteurs mesurées sur des meubles ou des cartons.
+
+Renseigner le **champ de vision horizontal** de la webcam, en degrés. `75` est un exemple. Le logiciel affine cette focale avec les points mesurés. Pour un objectif qui déforme fortement l'image, réutiliser ses paramètres de calibration en remplaçant `--horizontal-fov 75` par `--intrinsics room.local.json`, à la même résolution.
+
+```powershell
+.\.venv\Scripts\python.exe main.py --camera 0 --width 1280 --calibrate-points room-manual.local.json --horizontal-fov 75
+```
+
+1. Avec la caméra à son emplacement définitif, appuyer sur **Espace** pour figer l'image. Cliquer sur un repère, saisir ses coordonnées `X Y Z` en mètres, séparées par des espaces, puis appuyer sur **Entrée**. Répéter pour chaque repère. Un clic droit retire un point.
+2. Appuyer sur **Entrée** pour calculer la pose et afficher les croix de reprojection. Corriger les points marqués en rouge. Quand l'écart maximal est accepté, appuyer de nouveau sur **Entrée** pour enregistrer.
+3. Ouvrir la pièce avec la même webcam et la même résolution. Le programme utilise la pose calculée pour déterminer la verticale quand les hanches sont hors champ.
+
+```powershell
+.\.venv\Scripts\python.exe main.py --camera 0 --width 1280 --room room-manual.local.json
+```
+
+Pour une lampe visible, cliquer sur sa position et saisir sa **hauteur au-dessus du sol**. Pour une lampe hors champ, appuyer sur **P** et saisir `X Y Z`. Ses coordonnées dans la pièce sont enregistrées dans le JSON. Les lampes hors champ apparaissent en bas de l'image et restent sélectionnables par le geste. Le rayon de pointage part du poignet suivi en 3D, y compris si les pieds sont hors champ.
+
 #### Configuration à partir d'une image
 
 Installer les dépendances du mode profondeur, puis lancer la capture de la pièce avec la webcam à son emplacement définitif.
@@ -133,7 +153,7 @@ Ouvrir le fichier obtenu avec la même webcam et la même résolution. Remplacer
 .\.venv\Scripts\python.exe main.py --camera 0 --width 1280 --camera-tilt 35 --room room-depth.local.json
 ```
 
-1. Cliquer sur l'emplacement d'une lampe. Saisir dans la fenêtre la distance mesurée **entre l'objectif et la lampe**, en mètres, ou accepter la suggestion si la profondeur a été vérifiée. Appuyer sur **Entrée**. Les positions des lampes sont sauvegardées dans le fichier de la pièce.
+1. Avec une calibration au damier ou une estimation de profondeur, cliquer sur l'emplacement d'une lampe et saisir la distance mesurée **entre l'objectif et la lampe**, en mètres. Si la profondeur a été vérifiée, **Entrée** accepte la suggestion affichée. Les positions des lampes sont sauvegardées dans le fichier de la pièce.
 2. Pointer une lampe et maintenir la visée jusqu'au verrouillage. Le simulateur utilise l'index quand il est lisible et l'avant-bras quand la main est trop petite dans l'image. Plier ensuite le coude en gardant le haut du bras orienté pour allumer ou éteindre la lampe sélectionnée. L'ouverture de la main et la rotation du poignet nécessitent un suivi de la main.
 3. Vérifier la sélection depuis les coins de la pièce, le fond et le canapé. Les lampes restent dans le repère de la caméra fixe, tandis que le poignet est replacé en 3D à chaque image. Un bras masqué ou deux cibles difficiles à départager peuvent empêcher la sélection.
 
@@ -152,6 +172,7 @@ La liste complète des paramètres est accessible avec :
 ├── main.py           # Capture vidéo, suivi et simulateur
 ├── geometry.py       # Calculs géométriques et logique des gestes
 ├── pointing3d.py     # Calibration, repère caméra et ciblage 3D
+├── room_calibration.py # Calibration à partir de points mesurés dans la pièce
 ├── room_depth.py     # Estimation locale de la focale et de la profondeur
 ├── test_geometry.py  # Tests unitaires
 ├── test_pointing3d.py # Tests du pointage calibré

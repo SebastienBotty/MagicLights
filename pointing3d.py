@@ -9,8 +9,15 @@ import cv2
 import numpy as np
 
 
+def coordinates(text):
+    values = tuple(float(part.replace(",",".")) for part in text.split())
+    if len(values) != 3 or not all(isfinite(value) for value in values):
+        raise ValueError("Enter X Y Z in meters, separated by spaces")
+    return np.asarray(values)
+
+
 class Room:
-    def __init__(self, path, size, matrix, distortion, targets=None, depth_mm=None, depth_check=None):
+    def __init__(self, path, size, matrix, distortion, targets=None, depth_mm=None, depth_check=None, world_pose=None):
         self.path = Path(path)
         self.size = tuple(size)
         self.matrix = np.asarray(matrix, dtype=np.float64)
@@ -19,6 +26,16 @@ class Room:
                         for name, point in (targets or {}).items()}
         self.depth_mm = np.asarray(depth_mm) if depth_mm is not None else None
         self.depth_check = depth_check or {}
+        self.world_pose = None
+        if world_pose is not None:
+            rotation = np.asarray(world_pose["rotation"],dtype=np.float64)
+            translation = np.asarray(world_pose["translation"],dtype=np.float64)
+            if (rotation.shape != (3,3) or translation.shape != (3,)
+                    or not np.isfinite(rotation).all() or not np.isfinite(translation).all()
+                    or not np.allclose(rotation @ rotation.T,np.eye(3),atol=1e-6)
+                    or np.linalg.det(rotation) <= 0):
+                raise ValueError("Invalid camera pose in room coordinates")
+            self.world_pose = rotation,translation
         if (len(self.size) != 2 or any(type(n) is not int or n <= 0 for n in self.size)
                 or self.matrix.shape != (3, 3) or not np.isfinite(self.matrix).all()
                 or min(self.matrix[0,0], self.matrix[1,1]) <= 0
@@ -26,7 +43,8 @@ class Room:
                 or self.distortion.size not in (4,5,8,12,14)
                 or not np.isfinite(self.distortion).all()
                 or any(not name.startswith("L") or not name[1:].isascii() or not name[1:].isdigit()
-                       or point.shape != (3,) or not np.isfinite(point).all() or point[2] <= 0
+                       or point.shape != (3,) or not np.isfinite(point).all()
+                       or (point[2] < 0 if self.world_pose is not None else point[2] <= 0)
                        for name, point in self.targets.items())):
             raise ValueError("Invalid camera calibration or lamp coordinates")
         if self.depth_mm is not None and (self.depth_mm.ndim != 2 or not self.depth_mm.size
@@ -43,7 +61,7 @@ class Room:
         try:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
             return cls(path,data["size"],data["matrix"],data["distortion"],data["targets"],
-                       data.get("depth_mm"),data.get("depth_check"))
+                       data.get("depth_mm"),data.get("depth_check"),data.get("world_pose"))
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
             raise ValueError(f"Cannot load room {path}: {error}") from error
 
@@ -54,6 +72,9 @@ class Room:
                     targets={name: point.tolist() for name, point in targets.items()})
         if self.depth_mm is not None:
             data.update(depth_mm=self.depth_mm.tolist(),depth_check=depth_check)
+        if self.world_pose is not None:
+            rotation,translation = self.world_pose
+            data["world_pose"] = dict(rotation=rotation.tolist(),translation=translation.tolist())
         temporary = None
         try:
             with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete=False) as file:
@@ -65,6 +86,28 @@ class Room:
                 temporary.unlink(missing_ok=True)
         self.targets = targets
         self.depth_check = depth_check
+
+    def camera_targets(self):
+        if self.world_pose is None:
+            return self.targets
+        rotation,translation = self.world_pose
+        return {name: rotation @ point + translation for name,point in self.targets.items()}
+
+    def target_at_height(self, pixel, height):
+        """Intersect a clicked camera ray with the room plane Z = height."""
+        if not isfinite(height) or height < 0:
+            raise ValueError("Enter a height at or above the floor")
+        rotation,translation = self.world_pose
+        origin = -rotation.T @ translation
+        ray = rotation.T @ self.rays([pixel])[0]
+        if abs(ray[2]) < 1e-6:
+            raise ValueError("This ray is parallel to the requested height")
+        distance = (height-origin[2])/ray[2]
+        if distance <= 0:
+            raise ValueError("The clicked ray does not reach that height in front of the camera")
+        point = origin+distance*ray
+        point[2] = height
+        return point
 
     def estimated_distance(self, pixel):
         if self.depth_mm is None:

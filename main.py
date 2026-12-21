@@ -51,13 +51,28 @@ def open_camera(cv2, args):
     return camera
 
 
+def lamp_labels(room):
+    width,height = room.size
+    points = room.camera_targets()
+    ahead = {name: point for name,point in points.items() if point[2] > 0}
+    projections = room.project(list(ahead.values())) if ahead else []
+    positions = {name: (x/width,y/height) for name,(x,y) in zip(ahead,projections)
+                 if 0 <= x < width and 0 <= y < height}
+    outside = [name for name in points if name not in positions]
+    columns = max(1,width//185)
+    for i,name in enumerate(outside):
+        row,column = divmod(i,columns)
+        positions[name] = ((20+185*column)/width,(height-24-30*row)/height)
+    return positions,set(outside)
+
+
 def run(args):
     import cv2
     import mediapipe as mp
 
     room = None
     if args.room:
-        from pointing3d import Room, spatial_target
+        from pointing3d import Room, coordinates, spatial_target
 
         room = Room.load(args.room)
     options = mp.tasks.vision.PoseLandmarkerOptions(
@@ -80,13 +95,15 @@ def run(args):
     counter = 0
     pending_lamp, distance_text, room_error = None, "", ""
     distance_guess, room_notice = None, ""
+    placing_coordinates = False
+    outside_lamps = set()
+    manual = room is not None and room.world_pose is not None
     if room and room.targets:
-        for name,pixel in zip(room.targets,room.project(list(room.targets.values()))):
-            targets[name] = (pixel[0]/room.size[0],pixel[1]/room.size[1])
-            lamps[name] = Lamp()
-        counter = max(int(name[1:]) for name in targets)
+        targets,outside_lamps = lamp_labels(room)
+        lamps = {name: Lamp() for name in room.targets}
+        counter = max(int(name[1:]) for name in room.targets)
     mirror = not args.no_mirror and room is None
-    camera_up = camera_vertical(args.camera_tilt)
+    camera_up = room.world_pose[0][:,2] if manual else camera_vertical(args.camera_tilt)
     last_ts = -1
     had_body_frame = False
     fps = 0.0
@@ -94,11 +111,13 @@ def run(args):
 
     def mouse(event, x, y, flags, userdata):
         nonlocal counter, pending_lamp, distance_text, room_error, distance_guess, room_notice
+        nonlocal placing_coordinates, targets, outside_lamps
         if event == cv2.EVENT_LBUTTONDOWN and frame_size[0] and 0 <= x < frame_size[0] and 0 <= y < frame_size[1]:
             if room:
                 pending_lamp, distance_text, room_error = (x,y), "", ""
                 distance_guess = room.estimated_distance(pending_lamp)
                 room_notice = ""
+                placing_coordinates = False
                 gesture.reset()
                 return
             gesture.reset()
@@ -120,7 +139,9 @@ def run(args):
                     except (OSError,ValueError) as error:
                         room_error = str(error)
                         return
-                targets.pop(name)
+                    targets,outside_lamps = lamp_labels(room)
+                else:
+                    targets.pop(name)
                 lamps.pop(name)
 
     def label(frame, text, x, y, color=(240,240,240)):
@@ -160,6 +181,7 @@ def run(args):
                 hand_pixels = [[(p.x*w,p.y*h) for p in hand] for hand in hand_result.hand_landmarks]
                 hand_world = [[(p.x,p.y,p.z) for p in hand] for hand in hand_result.hand_world_landmarks]
                 points = {k:(int(p[0]*w),int(p[1]*h)) for k,p in targets.items()}
+                spatial_lamps = room.camera_targets() if room else {}
                 arms = {}
                 wrists = {}
                 body = None
@@ -246,7 +268,7 @@ def run(args):
                                 angle = angle3d
                                 world_arm = points3d
                         # Pixel heights are only a fallback for a level camera.
-                        if args.camera_tilt and world_arm is None:
+                        if (args.camera_tilt or manual) and world_arm is None:
                             continue
                         eligible = False
                         global_eligible, global_sustain = False, None
@@ -278,7 +300,7 @@ def run(args):
                                     eligible = (angle >= args.angle
                                                 and arm_points_away_from_rest(world_arm[0],world_arm[2],up3d))
                                     if eligible:
-                                        name = spatial_target(*camera_arm[1:],room.targets,args.tolerance)
+                                        name = spatial_target(*camera_arm[1:],spatial_lamps,args.tolerance)
                         arms[side] = dict(angle=angle,target=name,eligible=eligible,
                                           global_eligible=global_eligible,global_sustain=global_sustain,
                                           toggle_pose=toggle_pose,toggle_sustain=toggle_sustain,arm_rest=rest_pose)
@@ -313,7 +335,7 @@ def run(args):
                     if side in camera_arms and local_hand == "POINTING":
                         ray = room.index_ray(p,hand_world[i],camera_arms[side][2])
                         if ray is not None:
-                            name = spatial_target(*ray,room.targets,args.tolerance)
+                            name = spatial_target(*ray,spatial_lamps,args.tolerance)
                             arms[side].update(target=name,eligible=name is not None)
                             if name is not None and gesture.locked is None:
                                 arms[side]["global_eligible"] = False
@@ -349,7 +371,7 @@ def run(args):
                         hand_label = ("ALL: fist closed" if toggle_hand == "CLOSED_FIST" else
                                       "ALL: hand not tracked" if toggle_hand is None else "ALL: non-closed")
                     label(frame,hand_label, p[0][0]+5,p[0][1]+18,color)
-                if pending_lamp is None:
+                if pending_lamp is None and not placing_coordinates:
                     gesture.update(now,arms,lamps)
                 for name,p in points.items():
                     lamp = lamps[name]
@@ -361,7 +383,8 @@ def run(args):
                     fill = (0,int(lamp.brightness*1.9),int(lamp.brightness*2.55)) if lamp.on else (45,45,45)
                     cv2.circle(frame,p,13,fill,-1)
                     cv2.circle(frame,p,18,color,3)
-                    label(frame,f"{name} {'ON' if lamp.on else 'OFF'} {lamp.brightness}%",p[0]+20,p[1],color)
+                    name_label = f"{name} (offscreen)" if name in outside_lamps else name
+                    label(frame,f"{name_label} {'ON' if lamp.on else 'OFF'} {lamp.brightness}%",p[0]+20,p[1],color)
                 if gesture.toggle_committed:
                     result = "ON" if gesture.toggle_result else "OFF"
                     status = f"ALL {result} - ready in {gesture.rearm_at-now:.1f}s"
@@ -387,14 +410,19 @@ def run(args):
                               else f"Selecting {gesture.candidate[1]}: {progress}%")
                 else:
                     status = "Point: lamp | Bent arm: dim all | Raised arm + hold fist: ON/OFF all"
-                if pending_lamp is not None:
+                if placing_coordinates:
+                    status = f"Lamp X Y Z above floor (m): {distance_text}_ | Enter: save"
+                elif pending_lamp is not None:
                     cv2.circle(frame,pending_lamp,10,(0,210,255),2,cv2.LINE_AA)
-                    status = f"Distance from camera (m): {distance_text}_ | Enter: save | Esc: cancel"
-                    if distance_guess is not None:
+                    if manual:
+                        status = f"Lamp height above floor (m): {distance_text}_ | Enter: save"
+                    elif distance_guess is not None:
                         if room.depth_check.get("verified"):
                             status = f"Depth {distance_guess:.2f} m | Enter: use or type distance: {distance_text}_"
                         else:
                             status = f"Depth {distance_guess:.2f} m | Type measured distance: {distance_text}_"
+                    else:
+                        status = f"Distance from camera (m): {distance_text}_ | Enter: save | Esc: cancel"
                 elif room and lamps and camera_pose is None and not (gesture.blocked or gesture.locked or gesture.candidate):
                     status = "3D pointing: show more of the upper body"
                 if room_notice and not (gesture.blocked or gesture.locked or gesture.candidate):
@@ -403,18 +431,26 @@ def run(args):
                     status = room_error
                 cv2.rectangle(frame,(0,0),(w,48),(22,22,22),-1)
                 label(frame,f"{fps:.1f} FPS | {status}",8,18)
-                label(frame,"Left click: lamp | Right click: remove | C: clear | Q: quit",8,39)
+                controls = "Left click: lamp | P: lamp by coordinates | Right click: remove | Q: quit" if manual else "Left click: lamp | Right click: remove | C: clear | Q: quit"
+                label(frame,controls,8,39)
                 cv2.imshow(WINDOW,frame)
                 key = cv2.waitKey(1)&0xff
                 if key == ord("q") or cv2.getWindowProperty(WINDOW,cv2.WND_PROP_VISIBLE) < 1:
                     break
-                if pending_lamp is not None:
+                if pending_lamp is not None or placing_coordinates:
                     if key == 27:
                         pending_lamp, distance_text, room_error = None, "", ""
+                        placing_coordinates = False
                     elif key in (10,13):
                         try:
                             depth_check, notice = room.depth_check, ""
-                            if distance_text:
+                            if placing_coordinates:
+                                point = coordinates(distance_text)
+                                if point[2] < 0:
+                                    raise ValueError("Enter a Z height at or above the floor")
+                            elif manual:
+                                point = room.target_at_height(pending_lamp,float(distance_text.replace(",",".")))
+                            elif distance_text:
                                 measured = float(distance_text.replace(",","."))
                                 point = room.place_target(pending_lamp,measured)
                                 depth_check, notice = room.check_distance(pending_lamp,measured)
@@ -428,17 +464,21 @@ def run(args):
                             room_error = str(error)
                         else:
                             counter += 1
-                            targets[name] = (pending_lamp[0]/w,pending_lamp[1]/h)
+                            targets,outside_lamps = lamp_labels(room)
                             lamps[name] = Lamp()
                             pending_lamp, distance_text, room_error = None, "", ""
+                            placing_coordinates = False
                             room_notice = notice
                     elif key in (8,127):
                         distance_text, room_error = distance_text[:-1], ""
-                    elif key in b"0123456789.," and len(distance_text) < 12:
+                    elif key in (b"0123456789.,- " if placing_coordinates else b"0123456789.,") and len(distance_text) < 40:
                         distance_text, room_error = distance_text+chr(key), ""
                     continue
                 if key == 27:
                     break
+                if manual and key == ord("p"):
+                    placing_coordinates, distance_text, room_error, room_notice = True, "", "", ""
+                    gesture.reset()
                 if key == ord("c"):
                     if room:
                         try:
@@ -448,6 +488,7 @@ def run(args):
                             room_error = str(error)
                             continue
                     targets.clear()
+                    outside_lamps.clear()
                     lamps.clear()
                     gesture.reset()
                     counter = 0
@@ -462,8 +503,12 @@ def main():
     parser.add_argument("--camera-tilt",type=float,default=0.,help="Downward camera tilt in degrees from horizontal (0 to 90).")
     room_options = parser.add_mutually_exclusive_group()
     room_options.add_argument("--calibrate-camera",type=Path,metavar="ROOM_JSON",help="Capture a checkerboard calibration for a new room file.")
+    room_options.add_argument("--calibrate-points",type=Path,metavar="ROOM_JSON",help="Calibrate the fixed camera using measured room coordinates.")
     room_options.add_argument("--estimate-room",type=Path,metavar="ROOM_JSON",help="Estimate focal length and depth locally from one webcam frame.")
     room_options.add_argument("--room",type=Path,metavar="ROOM_JSON",help="Use calibrated 3D pointing and persistent lamp positions.")
+    optics = parser.add_mutually_exclusive_group()
+    optics.add_argument("--horizontal-fov",type=float,metavar="DEGREES",help="Initial horizontal field of view for --calibrate-points.")
+    optics.add_argument("--intrinsics",type=Path,metavar="ROOM_JSON",help="Reuse the camera optics of a room file with --calibrate-points.")
     parser.add_argument("--width",type=int,choices=[640,1280,1920],default=640)
     parser.add_argument("--hold",type=float,default=0.8)
     parser.add_argument("--toggle-hold",type=float,default=DEFAULT_TOGGLE_HOLD,help="Verified seconds holding a closed fist overhead (default: %(default)s).")
@@ -481,26 +526,40 @@ def main():
     args = parser.parse_args()
     if not 0 <= args.camera_tilt <= 90:
         parser.error("--camera-tilt must be between 0 and 90 degrees.")
+    if args.horizontal_fov is not None and not 0 < args.horizontal_fov < 180:
+        parser.error("--horizontal-fov must be between 0 and 180 degrees, exclusive.")
+    if bool(args.calibrate_points) != (args.horizontal_fov is not None or args.intrinsics is not None):
+        parser.error("--calibrate-points requires --horizontal-fov or --intrinsics.")
     if not 8 <= args.min_hand_pixels <= 100 or not 0 < args.sensitivity <= 10 or not .5 <= args.toggle_hold <= 10 or not 0 < args.toggle_grace <= 1 or not 0 < args.global_hold <= 10 or args.hold <= 0 or not 0 < args.angle <= 180 or not 0 < args.tolerance < 90 or not 0 <= args.confidence <= 1:
         parser.error("Invalid detection settings.")
     if args.download_model:
         download_model()
         return
-    setup_path = args.calibrate_camera or args.estimate_room
+    setup_path = args.calibrate_camera or args.estimate_room or args.calibrate_points
     if setup_path:
         import cv2
 
         if setup_path.exists():
             parser.error("The room file already exists. Choose a new room file.")
+        setup_options = {}
         if args.estimate_room:
             from room_depth import capture_room_depth as setup_room
+        elif args.calibrate_points:
+            from pointing3d import Room
+            from room_calibration import capture_room_points as setup_room
+
+            try:
+                setup_options = dict(horizontal_fov=args.horizontal_fov,
+                                     intrinsics=Room.load(args.intrinsics) if args.intrinsics else None)
+            except ValueError as error:
+                parser.error(str(error))
         else:
             from pointing3d import calibrate_room as setup_room
 
             print("Print this checkerboard and place it in front of the webcam:",ROOT / "calibration-board.svg")
         camera = open_camera(cv2,args)
         try:
-            if setup_room(setup_path,camera):
+            if setup_room(setup_path,camera,**setup_options):
                 print("Room saved:",setup_path)
         except (OSError,ValueError) as error:
             parser.error(str(error))
