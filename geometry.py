@@ -386,11 +386,15 @@ class Gesture:
         self.blocked = False
         self.blocked_arm = None
         self.blocked_global = False
-        self.global_committed = False
+        self.global_rearm_at = None
         self.toggle_committed = False
         self.toggle_result = None
         self._reset_toggle_hold()
         self.paused = False
+
+    @property
+    def global_committed(self):
+        return self.global_rearm_at is not None
 
     @property
     def candidate_hold(self):
@@ -439,15 +443,14 @@ class Gesture:
         self.initial = {name: lamps[name].brightness for name in names}
         self.previous = data["rotation"]
 
-    def _commit_global(self):
-        # Freeze the actual lamp values, discard all pending rotation/filter motion,
-        # and prevent reactivation until the same arm has left the pose.
+    def _commit_global(self, now):
+        # Freeze the current levels and discard pending rotation during the cooldown.
         side = self.arm
         self.reset()
         self.blocked = True
         self.blocked_arm = side
         self.blocked_global = True
-        self.global_committed = True
+        self.global_rearm_at = now + 1.
 
     def _toggle_all(self, side, lamps):
         # A mixed group becomes all OFF; a fully off group becomes all ON.
@@ -475,7 +478,11 @@ class Gesture:
 
     def update(self, now, arms, lamps):
         if self.blocked:
-            # Require the same hand to return to a neutral pose, not the other arm.
+            if self.global_rearm_at is not None:
+                if now >= self.global_rearm_at:
+                    self.reset()
+                return
+            # The on/off command and tracking-loss recovery still check the same arm.
             data = arms.get(self.blocked_arm)
             if self.toggle_committed:
                 if data and data.get("arm_rest") is True:
@@ -489,17 +496,8 @@ class Gesture:
                 # Once global tracking is lost, only a confirmed exit from the arm pose rearms.
                 neutral = data.get("global_sustain") is False if self.blocked_global else (
                     data["angle"] < 125 or hand == "CLOSED_FIST")
-                if self.global_committed:
-                    # An extended overhead arm is not a lowered arm.
-                    if data.get("arm_rest") is True:
-                        if self._release(now,"global_rearm"):
-                            self.reset()
-                    else:
-                        self.release_kind = self.release_since = None
-                elif neutral:
+                if neutral:
                     self.reset()
-            elif self.global_committed:
-                self.release_kind = self.release_since = None
             return
         if self.locked:
             data = arms.get(self.arm)
@@ -512,7 +510,7 @@ class Gesture:
             if global_mode:
                 # Check the fist before using orientation or any remaining filter motion.
                 if hand == "CLOSED_FIST":
-                    self._commit_global()
+                    self._commit_global(now)
                     return
                 pose = data.get("global_sustain")
                 if pose is None:

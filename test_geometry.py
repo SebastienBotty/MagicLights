@@ -369,7 +369,7 @@ class GlobalGestureTest(unittest.TestCase):
         self.update(.65,hand="CLOSED_FIST",rotation=-40)
         self.assertTrue(self.g.global_committed)
         self.assertTrue(self.g.blocked)
-        for i in range(20):
+        for i in range(19):
             self.update(.7+i*.05,hand="NOT_FIST",rotation=80)
         self.assertEqual([l.brightness for l in self.lamps.values()],levels)
         self.assertIsNone(self.g.locked)
@@ -403,22 +403,20 @@ class GlobalGestureTest(unittest.TestCase):
         self.assertTrue(self.g.global_committed)
         self.assertEqual([l.brightness for l in self.lamps.values()],values)
 
-    def test_commit_requires_stable_lowering_of_same_arm(self):
+    def test_fist_rearms_after_one_second_without_lowering_the_arm(self):
         self.start()
-        self.update(.6,hand="CLOSED_FIST")
-        self.update(.7,side="left",eligible=False,sustain=False)
-        self.assertTrue(self.g.global_committed)
-        self.update(.8,eligible=False,sustain=False)
-        self.update(.85,sustain=True)
-        self.update(1.0,eligible=False,sustain=False)
-        self.assertTrue(self.g.global_committed)
-        self.update(1.1,sustain=None)
-        self.update(1.4,eligible=False,sustain=False)
-        self.assertTrue(self.g.global_committed)
-        self.update(1.65,eligible=False,sustain=False)
+        self.update(.75,hand="CLOSED_FIST")
+        self.g.update(1.74,{},self.lamps)
+        self.assertTrue(self.g.blocked)
+        self.g.update(1.75,{},self.lamps)
         self.assertFalse(self.g.blocked)
-        self.update(1.7)
-        self.update(2.3)
+        self.update(1.8,hand="CLOSED_FIST")
+        self.update(2.4,hand="CLOSED_FIST")
+        self.assertIsNone(self.g.candidate)
+        self.update(2.5,hand="OPEN_HAND")
+        self.update(2.99,hand="OPEN_HAND")
+        self.assertIsNone(self.g.locked)
+        self.update(3.0,hand="OPEN_HAND")
         self.assertEqual(self.g.locked,ALL_LAMPS)
 
     def test_rotation_missing_pauses_even_with_arm_raised(self):
@@ -723,18 +721,20 @@ class ToggleAllTest(unittest.TestCase):
         self.assertEqual(toggle_hand_state(hand_points([0,0,0,1])),"NOT_FIST")
         self.assertIsNone(toggle_hand_state([(0.,0.,0.)]*21))
 
-    def test_dim_commit_prevents_overhead_toggle_until_lowered(self):
+    def test_dim_commit_prevents_overhead_toggle_during_cooldown(self):
         self.g.update(0,global_arm(),self.lamps)
         self.g.update(.6,global_arm(),self.lamps)
         self.g.update(.7,global_arm(hand="CLOSED_FIST"),self.lamps)
         self.assertTrue(self.g.global_committed)
-        for i in range(15):
+        for i in range(9):
             self.update(.8+i*.1)
         self.assertTrue(self.g.global_committed)
         self.assertTrue(self.lamps["L1"].on)
-        self.update(2.4,overhead=False,rest=True)
-        self.update(2.65,overhead=False,rest=True)
+        self.update(1.7)
         self.assertFalse(self.g.blocked)
+        self.assertTrue(self.lamps["L1"].on)
+        self.toggle(start=2.)
+        self.assertFalse(self.lamps["L1"].on)
 
 
 if __name__ == "__main__":

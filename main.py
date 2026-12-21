@@ -281,7 +281,7 @@ def run(args):
                 if gesture.toggle_committed:
                     status = f"ALL {'ON' if gesture.toggle_result else 'OFF'} - lower arm to rearm"
                 elif gesture.global_committed:
-                    status = "ALL SAVED - lower arm to rearm"
+                    status = "ALL SAVED - rearming"
                 elif gesture.paused:
                     status = f"PAUSED {gesture.locked} - show hand and arm"
                 elif gesture.adjusting:

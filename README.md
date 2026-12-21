@@ -20,7 +20,7 @@ La cible reste verrouillée pendant le réglage, même lorsque le bras ne pointe
 ### Contrôle de toutes les lampes
 
 - **Luminosité globale** : lever un bras, avant-bras vers le haut et coude fléchi à environ 90°, sans fermer le poing. Maintenir la posture environ 0,5 seconde, puis tourner le poignet.
-- **Verrouillage** : fermer le poing pour conserver les intensités actuelles. Aucun changement supplémentaire n'est appliqué pendant la descente du bras.
+- **Validation** : fermer le poing pour figer immédiatement les intensités. Après une seconde, un nouveau réglage peut démarrer en rouvrant la main et en maintenant la posture environ 0,5 seconde, même si le bras n'a pas été abaissé ou est sorti du champ.
 - **Allumage / extinction globale** : lever un seul bras avec un angle au coude d'au moins 145°, placer le poignet au-dessus de la tête et maintenir le poing fermé pendant au moins une seconde. L'autre bras doit rester abaissé et visible.
 
 Si au moins une lampe est allumée, la commande globale éteint toutes les lampes. Dans le cas contraire, elle les allume en conservant leurs niveaux de luminosité précédents.
@@ -36,7 +36,7 @@ Si au moins une lampe est allumée, la commande globale éteint toutes les lampe
 | Bras fléchi à environ 90° + main non fermée + rotation du poignet | Régler la luminosité de toutes les lampes |
 | Bras levé à 145° minimum + poing fermé pendant 1 s | Allumer ou éteindre toutes les lampes |
 
-Après une commande globale validée, il faut abaisser le bras pour réarmer la détection. Aucun nombre précis de doigts levés n'est nécessaire pour le réglage global.
+Après une commande globale d'allumage ou d'extinction, il faut abaisser le bras pour réarmer la détection. Aucun nombre précis de doigts levés n'est nécessaire pour le réglage global.
 
 ## Détection et stabilité
 
