@@ -27,6 +27,30 @@ class RoomTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.room.place_target(pixel,float("nan"))
 
+    def test_depth_suggestions_need_a_distinct_independent_measurement(self):
+        depth_mm = np.full((36,64),1000,dtype=np.int32)
+        depth_mm[:,32:] = 2000
+        room = Room(self.room.path,self.room.size,self.room.matrix,self.room.distortion,depth_mm=depth_mm)
+        near,far = (300,360),(900,360)
+        measured = 2*room.estimated_distance(near)
+        reference,_ = room.check_distance(near,measured)
+        room.save({"L1":room.place_target(near,measured)},reference)
+        self.assertAlmostEqual(room.estimated_distance(near),measured)
+        self.assertFalse(room.depth_check["verified"])
+
+        repeated,_ = room.check_distance(near,measured+.5)
+        inconsistent,_ = room.check_distance(far,room.estimated_distance(far)+1.)
+        self.assertFalse(repeated["verified"])
+        self.assertFalse(inconsistent["verified"])
+
+        measured_far = room.estimated_distance(far)+.1
+        verified,_ = room.check_distance(far,measured_far)
+        room.save({**room.targets,"L2":room.place_target(far,measured_far)},verified)
+        restored = Room.load(room.path)
+        self.assertTrue(restored.depth_check["verified"])
+        self.assertAlmostEqual(restored.estimated_distance(near),measured)
+        self.assertAlmostEqual(np.linalg.norm(restored.targets["L2"]),measured_far)
+
     def test_recover_pose_and_distinguish_aligned_lamps_without_hips(self):
         anchors = np.array([(-.18,0,0),(.18,0,0),(-.08,-.24,.03),(.08,-.24,.03),
                             (0,-.21,-.08),(-.32,.16,.07),(-.41,.32,.01)])

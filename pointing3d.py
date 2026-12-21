@@ -10,13 +10,15 @@ import numpy as np
 
 
 class Room:
-    def __init__(self, path, size, matrix, distortion, targets=None):
+    def __init__(self, path, size, matrix, distortion, targets=None, depth_mm=None, depth_check=None):
         self.path = Path(path)
         self.size = tuple(size)
         self.matrix = np.asarray(matrix, dtype=np.float64)
         self.distortion = np.asarray(distortion, dtype=np.float64).reshape(-1)
         self.targets = {name: np.asarray(point, dtype=np.float64)
                         for name, point in (targets or {}).items()}
+        self.depth_mm = np.asarray(depth_mm) if depth_mm is not None else None
+        self.depth_check = depth_check or {}
         if (len(self.size) != 2 or any(type(n) is not int or n <= 0 for n in self.size)
                 or self.matrix.shape != (3, 3) or not np.isfinite(self.matrix).all()
                 or min(self.matrix[0,0], self.matrix[1,1]) <= 0
@@ -27,18 +29,31 @@ class Room:
                        or point.shape != (3,) or not np.isfinite(point).all() or point[2] <= 0
                        for name, point in self.targets.items())):
             raise ValueError("Invalid camera calibration or lamp coordinates")
+        if self.depth_mm is not None and (self.depth_mm.ndim != 2 or not self.depth_mm.size
+                or not np.issubdtype(self.depth_mm.dtype,np.integer) or (self.depth_mm < 0).any()):
+            raise ValueError("Invalid room depth map")
+        if self.depth_check and (self.depth_mm is None
+                or not all(isfinite(self.depth_check[key]) and self.depth_check[key] > 0
+                           for key in ("scale","reference_m"))
+                or type(self.depth_check["verified"]) is not bool):
+            raise ValueError("Invalid room depth references")
 
     @classmethod
     def load(cls, path):
         try:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
-            return cls(path, data["size"], data["matrix"], data["distortion"], data["targets"])
+            return cls(path,data["size"],data["matrix"],data["distortion"],data["targets"],
+                       data.get("depth_mm"),data.get("depth_check"))
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
             raise ValueError(f"Cannot load room {path}: {error}") from error
 
-    def save(self, targets):
+    def save(self, targets, depth_check=None):
+        if depth_check is None:
+            depth_check = self.depth_check
         data = dict(size=self.size, matrix=self.matrix.tolist(), distortion=self.distortion.tolist(),
                     targets={name: point.tolist() for name, point in targets.items()})
+        if self.depth_mm is not None:
+            data.update(depth_mm=self.depth_mm.tolist(),depth_check=depth_check)
         temporary = None
         try:
             with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete=False) as file:
@@ -49,6 +64,43 @@ class Room:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
         self.targets = targets
+        self.depth_check = depth_check
+
+    def estimated_distance(self, pixel):
+        if self.depth_mm is None:
+            return None
+        width, height = self.size
+        rows, columns = self.depth_mm.shape
+        x,y = pixel
+        i,j = int(y*rows/height),int(x*columns/width)
+        patch = self.depth_mm[max(0,i-1):i+2,max(0,j-1):j+2]
+        valid = patch[patch > 0]
+        if self.depth_mm[i,j] == 0 or len(valid) < 3:
+            return None
+        # The model predicts axial depth, while a distance measured from the lens is radial.
+        distance = float(np.median(valid))/1000*np.linalg.norm(self.rays([pixel])[0])
+        return float(distance*self.depth_check.get("scale",1.))
+
+    def check_distance(self, pixel, measured):
+        """Use one measured range for scale and another as an independent check."""
+        current = self.depth_check
+        predicted = self.estimated_distance(pixel)
+        if self.depth_mm is None:
+            return current,""
+        if predicted is None:
+            return current,"Depth unavailable here. Measured distance saved."
+        if not current:
+            return dict(scale=measured/predicted,reference_m=measured,verified=False),"First reference saved. Measure a lamp at a different distance."
+        if current["verified"]:
+            return current,""
+        if abs(measured-current["reference_m"]) < .5:
+            return current,"Measure a second lamp at least 0.5 m nearer or farther."
+        error = abs(predicted-measured)
+        if error > max(.20,.10*measured):
+            return current,f"Depth differs by {error:.2f} m. Measured distances still required."
+        if abs(predicted-current["reference_m"]) < .5:
+            return current,"The model sees both lamps at similar distances. Try another lamp."
+        return {**current,"verified":True},f"Depth checked (error {error:.2f} m). Suggestions enabled."
 
     def rays(self, pixels):
         pixels = np.asarray(pixels, dtype=np.float64).reshape(-1,1,2)

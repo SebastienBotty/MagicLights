@@ -79,6 +79,7 @@ def run(args):
     frame_size = [0, 0]
     counter = 0
     pending_lamp, distance_text, room_error = None, "", ""
+    distance_guess, room_notice = None, ""
     if room and room.targets:
         for name,pixel in zip(room.targets,room.project(list(room.targets.values()))):
             targets[name] = (pixel[0]/room.size[0],pixel[1]/room.size[1])
@@ -92,10 +93,12 @@ def run(args):
     last_time = time.monotonic()
 
     def mouse(event, x, y, flags, userdata):
-        nonlocal counter, pending_lamp, distance_text, room_error
+        nonlocal counter, pending_lamp, distance_text, room_error, distance_guess, room_notice
         if event == cv2.EVENT_LBUTTONDOWN and frame_size[0] and 0 <= x < frame_size[0] and 0 <= y < frame_size[1]:
             if room:
                 pending_lamp, distance_text, room_error = (x,y), "", ""
+                distance_guess = room.estimated_distance(pending_lamp)
+                room_notice = ""
                 gesture.reset()
                 return
             gesture.reset()
@@ -387,8 +390,15 @@ def run(args):
                 if pending_lamp is not None:
                     cv2.circle(frame,pending_lamp,10,(0,210,255),2,cv2.LINE_AA)
                     status = f"Distance from camera (m): {distance_text}_ | Enter: save | Esc: cancel"
+                    if distance_guess is not None:
+                        if room.depth_check.get("verified"):
+                            status = f"Depth {distance_guess:.2f} m | Enter: use or type distance: {distance_text}_"
+                        else:
+                            status = f"Depth {distance_guess:.2f} m | Type measured distance: {distance_text}_"
                 elif room and lamps and camera_pose is None and not (gesture.blocked or gesture.locked or gesture.candidate):
                     status = "3D pointing: show more of the upper body"
+                if room_notice and not (gesture.blocked or gesture.locked or gesture.candidate):
+                    status = room_notice
                 if room_error:
                     status = room_error
                 cv2.rectangle(frame,(0,0),(w,48),(22,22,22),-1)
@@ -403,9 +413,17 @@ def run(args):
                         pending_lamp, distance_text, room_error = None, "", ""
                     elif key in (10,13):
                         try:
-                            point = room.place_target(pending_lamp,float(distance_text.replace(",",".")))
+                            depth_check, notice = room.depth_check, ""
+                            if distance_text:
+                                measured = float(distance_text.replace(",","."))
+                                point = room.place_target(pending_lamp,measured)
+                                depth_check, notice = room.check_distance(pending_lamp,measured)
+                            elif distance_guess is not None and depth_check.get("verified"):
+                                point = room.place_target(pending_lamp,distance_guess)
+                            else:
+                                raise ValueError("Type the measured distance from the lens in meters.")
                             name = f"L{counter+1}"
-                            room.save({**room.targets,name:point})
+                            room.save({**room.targets,name:point},depth_check)
                         except (OSError,ValueError) as error:
                             room_error = str(error)
                         else:
@@ -413,6 +431,7 @@ def run(args):
                             targets[name] = (pending_lamp[0]/w,pending_lamp[1]/h)
                             lamps[name] = Lamp()
                             pending_lamp, distance_text, room_error = None, "", ""
+                            room_notice = notice
                     elif key in (8,127):
                         distance_text, room_error = distance_text[:-1], ""
                     elif key in b"0123456789.," and len(distance_text) < 12:
@@ -423,8 +442,8 @@ def run(args):
                 if key == ord("c"):
                     if room:
                         try:
-                            room.save({})
-                            room_error = ""
+                            room.save({},depth_check={})
+                            room_error, room_notice = "", ""
                         except (OSError,ValueError) as error:
                             room_error = str(error)
                             continue
@@ -443,6 +462,7 @@ def main():
     parser.add_argument("--camera-tilt",type=float,default=0.,help="Downward camera tilt in degrees from horizontal (0 to 90).")
     room_options = parser.add_mutually_exclusive_group()
     room_options.add_argument("--calibrate-camera",type=Path,metavar="ROOM_JSON",help="Capture a checkerboard calibration for a new room file.")
+    room_options.add_argument("--estimate-room",type=Path,metavar="ROOM_JSON",help="Estimate focal length and depth locally from one webcam frame.")
     room_options.add_argument("--room",type=Path,metavar="ROOM_JSON",help="Use calibrated 3D pointing and persistent lamp positions.")
     parser.add_argument("--width",type=int,choices=[640,1280,1920],default=640)
     parser.add_argument("--hold",type=float,default=0.8)
@@ -466,17 +486,24 @@ def main():
     if args.download_model:
         download_model()
         return
-    if args.calibrate_camera:
+    setup_path = args.calibrate_camera or args.estimate_room
+    if setup_path:
         import cv2
-        from pointing3d import calibrate_room
 
-        if args.calibrate_camera.exists():
-            parser.error("The room file already exists. Choose a new file to recalibrate.")
-        print("Print this checkerboard and place it in front of the webcam:",ROOT / "calibration-board.svg")
+        if setup_path.exists():
+            parser.error("The room file already exists. Choose a new room file.")
+        if args.estimate_room:
+            from room_depth import capture_room_depth as setup_room
+        else:
+            from pointing3d import calibrate_room as setup_room
+
+            print("Print this checkerboard and place it in front of the webcam:",ROOT / "calibration-board.svg")
         camera = open_camera(cv2,args)
         try:
-            if calibrate_room(args.calibrate_camera,camera):
-                print("Camera calibrated:",args.calibrate_camera)
+            if setup_room(setup_path,camera):
+                print("Room saved:",setup_path)
+        except (OSError,ValueError) as error:
+            parser.error(str(error))
         finally:
             camera.release()
         return

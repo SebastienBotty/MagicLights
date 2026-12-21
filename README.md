@@ -102,19 +102,38 @@ La valeur par défaut est 0°. En vue plongeante, la sélection tient compte de 
 
 ### Pointage 3D dans la pièce
 
+#### Configuration à partir d'une image
+
+Installer les dépendances du mode profondeur, puis lancer la capture de la pièce avec la webcam à son emplacement définitif.
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-depth.txt
+.\.venv\Scripts\python.exe main.py --camera 0 --width 1280 --estimate-room room-depth.local.json
+```
+
+Appuyer sur **Espace** avec la pièce dégagée, sans personne devant l'objectif. Le premier lancement télécharge environ 141 Mo de poids. L'inférence utilise le processeur du PC et l'image reste en mémoire locale. Le fichier de la pièce conserve la focale estimée et la carte de profondeur, sans enregistrer l'image couleur.
+
+Ouvrir la pièce avec la même caméra et la même résolution. Cliquer sur une première lampe et saisir sa distance réelle depuis l'objectif, en mètres. Cette mesure ajuste l'échelle de la carte. Cliquer sur une seconde lampe, au moins 0,5 m plus près ou plus loin, et saisir sa distance réelle pour contrôler l'estimation. Si l'écart dépasse 20 cm ou 10 % de la distance selon la plus grande des deux valeurs, le simulateur continue à demander des mesures. Une fois la vérification réussie, **Entrée** accepte la distance proposée quand le champ est vide. Saisir une mesure permet toujours de la remplacer. La touche **C** efface les lampes et remet les mesures de référence à zéro.
+
+Ce mode est destiné au prototype non commercial. Il utilise [MoGe-2 de Microsoft](https://huggingface.co/microsoft/moge-2-vits-normal) et [l'export ONNX d'origine archivé par ShaderError](https://huggingface.co/ShaderError/perspectra-moge-2-vits-normal-onnx). Les poids sont sous licence CC BY-NC-SA 4.0. La focale est une estimation et le modèle suppose un objectif centré sans distorsion. Si la vue change, refaire la capture. Pour mesurer la distorsion ou vérifier une estimation instable, utiliser le damier.
+
+#### Configuration avec un damier
+
 Imprimer le [damier de calibration](calibration-board.svg) en A4 paysage et le placer devant la webcam. Le damier doit rester plat et entièrement visible, avec ses **10 × 7 cases** et sa marge blanche. Garder la caméra fixe en variant la distance, l'inclinaison du damier et sa position dans l'image. Capturer au moins 12 vues avec **Espace**, puis appuyer sur **Entrée** pour enregistrer. Utiliser la caméra et la résolution prévues pour le simulateur.
 
 ```powershell
 .\.venv\Scripts\python.exe main.py --camera 0 --width 1280 --calibrate-camera room.local.json
 ```
 
-Ouvrir cette calibration avec la même webcam et la même résolution. Adapter `35` à l'inclinaison réelle du montage.
+#### Ouvrir la pièce et commander les lampes
+
+Ouvrir le fichier obtenu avec la même webcam et la même résolution. Remplacer `room-depth.local.json` par `room.local.json` si la calibration a été faite au damier. Adapter `35` à l'inclinaison réelle du montage.
 
 ```powershell
-.\.venv\Scripts\python.exe main.py --camera 0 --width 1280 --camera-tilt 35 --room room.local.json
+.\.venv\Scripts\python.exe main.py --camera 0 --width 1280 --camera-tilt 35 --room room-depth.local.json
 ```
 
-1. Cliquer sur l'emplacement d'une lampe. Saisir dans la fenêtre la distance mesurée **entre l'objectif et la lampe**, en mètres, puis appuyer sur **Entrée**. Les positions des lampes sont sauvegardées dans le fichier de la pièce.
+1. Cliquer sur l'emplacement d'une lampe. Saisir dans la fenêtre la distance mesurée **entre l'objectif et la lampe**, en mètres, ou accepter la suggestion si la profondeur a été vérifiée. Appuyer sur **Entrée**. Les positions des lampes sont sauvegardées dans le fichier de la pièce.
 2. Pointer une lampe et maintenir la visée jusqu'au verrouillage. Le simulateur utilise l'index quand il est lisible et l'avant-bras quand la main est trop petite dans l'image. Plier ensuite le coude en gardant le haut du bras orienté pour allumer ou éteindre la lampe sélectionnée. L'ouverture de la main et la rotation du poignet nécessitent un suivi de la main.
 3. Vérifier la sélection depuis les coins de la pièce, le fond et le canapé. Les lampes restent dans le repère de la caméra fixe, tandis que le poignet est replacé en 3D à chaque image. Un bras masqué ou deux cibles difficiles à départager peuvent empêcher la sélection.
 
@@ -133,6 +152,7 @@ La liste complète des paramètres est accessible avec :
 ├── main.py           # Capture vidéo, suivi et simulateur
 ├── geometry.py       # Calculs géométriques et logique des gestes
 ├── pointing3d.py     # Calibration, repère caméra et ciblage 3D
+├── room_depth.py     # Estimation locale de la focale et de la profondeur
 ├── test_geometry.py  # Tests unitaires
 ├── test_pointing3d.py # Tests du pointage calibré
 ├── requirements.txt  # Dépendances Python

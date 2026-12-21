@@ -55,3 +55,6 @@ tmp/
 
 # Local room calibration
 /room.local.json
+/room-depth.local.json
+/.moge-v2s-local.onnx
+/.moge-v2s-*.part
