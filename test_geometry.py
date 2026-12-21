@@ -486,6 +486,21 @@ class GlobalGestureTest(unittest.TestCase):
         self.assertGreater(self.lamps["L1"].brightness,40)
         self.assertEqual(self.lamps["L2"].brightness-self.lamps["L1"].brightness,35)
 
+    def test_dim_with_hips_out_of_frame(self):
+        shoulder, elbow, wrist = (-.2,0,0), (0,0,0), (0,-.25,0)
+        eligible = raised_arm(shoulder, elbow, wrist, 90, (0,-1,0))
+        hand = [rotate(point,"x",180) for point in palm()]
+        for t in (0,.51):
+            rotation = anatomical_rotation(hand, elbow, wrist, None)
+            self.update(t, eligible=eligible, rotation=rotation)
+        self.assertEqual(self.g.locked,ALL_LAMPS)
+
+        turned = [rotate(point,"y",-30) for point in hand]
+        for i in range(10):
+            rotation = anatomical_rotation(turned, elbow, wrist, None)
+            self.update(.6+i*.05, eligible=eligible, rotation=rotation)
+        self.assertGreater(self.lamps["L1"].brightness,40)
+
     def test_empty_lamps(self):
         self.lamps.clear()
         self.update(0)

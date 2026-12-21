@@ -69,6 +69,7 @@ def run(args):
     counter = 0
     mirror = not args.no_mirror
     last_ts = -1
+    had_body_frame = False
     fps = 0.0
     last_time = time.monotonic()
 
@@ -225,6 +226,9 @@ def run(args):
                             length = max(1,distance(elbow,wrist))
                             end = (int(wrist[0]+dx/length*2*w),int(wrist[1]+dy/length*2*w))
                             cv2.line(frame,wrist,end,color,2,cv2.LINE_AA)
+                has_body_frame = body is not None
+                body_frame_changed = has_body_frame != had_body_frame
+                had_body_frame = has_body_frame
                 matches = match_hands(wrists, [p[0] for p in hand_pixels])
                 for side, i in matches.items():
                     if i >= len(hand_world):
@@ -245,7 +249,8 @@ def run(args):
                             rotation = dial_angle(p)
                         elif args.rotation_mode == "axial":
                             rotation = axial_angle(hand_world[i])
-                        elif pose_world is not None:
+                        # Pause a locked gesture for one frame to rebase when its rotation frame changes.
+                        elif pose_world is not None and not (gesture.locked and body_frame_changed):
                             _,e,r,_ = ARMS[side]
                             rotation = anatomical_rotation(hand_world[i],pose_world[e],pose_world[r],body)
                     toggle_hand = toggle_hand_state(hand_world[i]) if arms[side]["toggle_sustain"] else None

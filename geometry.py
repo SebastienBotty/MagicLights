@@ -262,11 +262,10 @@ def torso_frame(left_shoulder, right_shoulder, up):
 
 
 def anatomical_rotation(hand, elbow, wrist, body):
-    """Represent palm roll in torso coordinates, with wrist bending compensated.
+    """Represent palm roll in torso or camera coordinates, compensating wrist bend.
     Hand and pose world landmarks have different origins: use directions only.
-    No camera axis enters the calculation.
     """
-    if body is None or len(hand) != 21 or not all(isfinite(x) for v in (*hand,elbow,wrist) for x in v):
+    if len(hand) != 21 or not all(isfinite(x) for v in (*hand,elbow,wrist) for x in v):
         return None
     arm = _sub(wrist,elbow)
     axis = _unit(arm)
@@ -288,6 +287,8 @@ def anatomical_rotation(hand, elbow, wrist, body):
     across = _unit(_project(across,axis))
     if across is None:
         return None
+    if body is None:
+        return axis,across
     return (tuple(_dot(axis,b) for b in body),tuple(_dot(across,b) for b in body))
 
 
