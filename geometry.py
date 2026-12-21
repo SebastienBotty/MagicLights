@@ -1,6 +1,6 @@
 """Pure geometry and gesture state, independent of camera or ML runtime."""
 from dataclasses import dataclass
-from math import acos, atan2, degrees, hypot, isfinite
+from math import acos, atan2, cos, degrees, hypot, isfinite, radians, sin
 
 ALL_LAMPS = "ALL"
 TOGGLE_ALL = "TOGGLE_ALL"
@@ -140,6 +140,21 @@ def toggle_hand_state(points):
 def global_hand_usable(state):
     # OPEN_HAND/POINTING are also proven non-fists (e.g. existing test/input adapters).
     return state in ("NOT_FIST","OPEN_HAND","POINTING")
+
+
+def camera_vertical(tilt):
+    """Up in camera coordinates for a downward tilt measured from horizontal."""
+    angle = radians(tilt)
+    return 0., -cos(angle), -sin(angle)
+
+
+def pointing_height_ok(shoulder, wrist, hips, up, torso_length):
+    """Reject a low resting arm before testing the pointing ray in the image."""
+    if hips:
+        minimum = min(_dot(hip,up) for hip in hips) - .1*torso_length
+    else:
+        minimum = _dot(shoulder,up) - .65*torso_length
+    return _dot(wrist,up) > minimum
 
 
 def raised_arm(shoulder, elbow, wrist, angle, up, relaxed=False):

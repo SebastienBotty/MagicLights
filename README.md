@@ -43,7 +43,7 @@ Après une commande globale d'allumage ou d'extinction, la détection se réarme
 - Suivi d'une personne et de ses deux mains avec une seule caméra.
 - Estimation des angles articulaires et de la rotation anatomique du poignet en 3D lorsque les données nécessaires sont disponibles.
 - Compensation des changements d'orientation du corps et des mouvements du bras pour limiter les variations involontaires.
-- Pour le réglage de la luminosité, il suffit que l'épaule, le coude, le poignet et la main du bras actif restent suivis. Quand les hanches sont hors champ, la posture du bras et la rotation du poignet sont estimées en 3D dans le repère de la caméra, avec une compensation réduite des mouvements du corps.
+- Pour le réglage de la luminosité, l'épaule, le coude, le poignet et la main du bras actif doivent rester suivis. Quand les hanches sont hors champ, le simulateur utilise l'inclinaison de la caméra pour calculer la hauteur du bras. La rotation du poignet reste calculée en 3D, avec une compensation réduite des mouvements du corps.
 - La posture du bras peut être reconnue de face, de trois quarts, de profil et de dos lorsque MediaPipe suit les articulations et la main. Utiliser le bras le plus visible si l'autre est masqué.
 - Filtrage des petites variations, seuils de maintien et tolérances de posture.
 - Suspension du réglage en cas de perte de suivi ou de geste ambigu, afin d'éviter les changements brusques de luminosité.
@@ -91,6 +91,14 @@ Il est possible d'adapter la caméra, sa résolution et la sensibilité de la ro
 ```
 
 L'option `--reverse-rotation` inverse le sens de variation de la luminosité.
+
+Si la caméra est installée en hauteur, renseigner son angle vers le bas par rapport à l'horizontale. Cette commande configure une inclinaison de 35° pour une caméra sans rotation latérale.
+
+```powershell
+.\.venv\Scripts\python.exe main.py --camera-tilt 35
+```
+
+La valeur par défaut est 0°. En vue plongeante, la sélection tient compte de la hauteur réelle du bras, le variateur global vérifie la direction de l'avant-bras en 3D et l'allumage global compare la hauteur du poignet à celle de la tête. Les lampes virtuelles restent placées dans l'image. Le suivi 3D doit rester disponible pour reconnaître ces gestes.
 
 La liste complète des paramètres est accessible avec :
 

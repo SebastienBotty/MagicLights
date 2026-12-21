@@ -2,6 +2,7 @@ import math
 import unittest
 from geometry import (elbow_angle, target_for, Gesture, Lamp, hand_state,
                       dial_angle, axial_angle, angle_delta, match_hands,
+                      camera_vertical, pointing_height_ok,
                       anatomical_rotation, torso_frame, rotation_step, hand_large_enough,
                       elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest, arm_posture, TOGGLE_ALL, toggle_hand_state)
 
@@ -94,6 +95,35 @@ def anatomical(hand=None, forearm=(0,.25,0), transform=lambda p:p):
     # Hand translation must not affect rotation.
     points = [tuple(x+d for x,d in zip(transform(p),(12.,-4.,2.))) for p in points]
     return anatomical_rotation(points,transform((0,0,0)),transform(forearm),body)
+
+
+class TiltedCameraTest(unittest.TestCase):
+    def test_partial_body_gestures_use_calibrated_vertical(self):
+        for tilt in (0,30,60):
+            for yaw in (0,45,90,180):
+                with self.subTest(tilt=tilt,yaw=yaw):
+                    def view(point):
+                        return rotate(rotate(point,"y",yaw),"x",tilt)
+
+                    up = camera_vertical(tilt)
+                    shoulder = view((0,0,0))
+                    bent = (shoulder,view((.25,0,0)),view((.25,-.25,0)))
+                    self.assertEqual(arm_posture(None,90,bent,up),(True,True,False))
+                    low = (shoulder,view((0,.25,0)),view((0,.50,0)))
+                    self.assertEqual(arm_posture(None,180,low,up),(False,False,True))
+                    self.assertTrue(pointing_height_ok(shoulder,view((0,0,-.55)),(),up,.5))
+                    self.assertFalse(pointing_height_ok(shoulder,low[2],(),up,.5))
+                    head = head_top_height(shoulder,up,.5)
+                    self.assertTrue(overhead_arm(view((0,-.45,0)),130,up,head,.5))
+                    self.assertFalse(overhead_arm(view((0,0,.60)),180,up,head,.5))
+
+    def test_partial_body_wrist_twist_from_above(self):
+        def sample(twist):
+            hand = [rotate(rotate(point,"y",twist),"x",60) for point in palm()]
+            forearm = rotate((0,.25,0),"x",60)
+            return anatomical_rotation(hand,(0,0,0),forearm,None)
+
+        self.assertAlmostEqual(rotation_step(sample(30),sample(0)),30)
 
 
 class AnatomicalTest(unittest.TestCase):

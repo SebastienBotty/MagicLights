@@ -5,7 +5,8 @@ from math import isfinite, hypot
 import urllib.request
 from pathlib import Path
 
-from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, DEFAULT_TOGGLE_HOLD, arm_posture, overhead_arm, head_top_height, distance, elbow_angle, target_for,
+from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, DEFAULT_TOGGLE_HOLD, arm_posture, camera_vertical,
+                      overhead_arm, head_top_height, pointing_height_ok, distance, elbow_angle, target_for,
                       hand_state, toggle_hand_state, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
                       anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough)
 
@@ -22,7 +23,7 @@ HAND_EDGES = [(0,1),(1,2),(2,3),(3,4),(0,5),(5,6),(6,7),(7,8),
 WINDOW = "Gesture Home - webcam prototype"
 EDGES = [(11,12),(11,13),(13,15),(12,14),(14,16),(11,23),(12,24),
          (23,24),(23,25),(25,27),(24,26),(26,28)]
-ARMS = {"left": (11,13,15,23), "right": (12,14,16,24)}
+ARMS = {"left": (11,13,15), "right": (12,14,16)}
 
 
 def download_model():
@@ -68,6 +69,7 @@ def run(args):
     frame_size = [0, 0]
     counter = 0
     mirror = not args.no_mirror
+    camera_up = camera_vertical(args.camera_tilt)
     last_ts = -1
     had_body_frame = False
     fps = 0.0
@@ -129,6 +131,8 @@ def run(args):
                 wrists = {}
                 body = None
                 pose_world = None
+                finite_world = set()
+                up3d = camera_up
                 head3d, torso3d = None, None
                 if result.pose_landmarks:
                     lm = result.pose_landmarks[0]
@@ -140,39 +144,52 @@ def run(args):
                                 and 0 <= p.x <= 1 and 0 <= p.y <= 1)
                     def px(i):
                         return (int(lm[i].x*w), int(lm[i].y*h))
+                    # The far shoulder can still provide a reference from the side.
+                    torso_conf = min(args.confidence,.30)
+                    shoulders = [i for i in (11,12) if visible(i,torso_conf)]
+                    hips = [i for i in (23,24) if visible(i,torso_conf)]
+                    face = [i for i in range(1,9) if visible(i,torso_conf)]
+                    hips3d, face3d = [], []
                     if result.pose_world_landmarks:
                         pose_world = [(p.x,p.y,p.z) for p in result.pose_world_landmarks[0]]
-                        # Lower confidence for torso anchors only: on a profile view,
-                        # the model may still estimate the far shoulder fairly well.
-                        torso_conf = min(args.confidence,.30)
-                        if all(visible(i,torso_conf) for i in (11,12)):
-                            up_vectors = [tuple(a-b for a,b in zip(pose_world[s],pose_world[hip]))
-                                          for s,hip in ((11,23),(12,24)) if visible(hip,torso_conf)]
-                            if up_vectors:
-                                up = tuple(sum(v[k] for v in up_vectors)/len(up_vectors) for k in range(3))
-                                body = torso_frame(pose_world[11],pose_world[12],up)
-                                if body is not None:
-                                    torso3d = hypot(*up)
-                                    shoulder_center = tuple((a+b)/2 for a,b in zip(pose_world[11],pose_world[12]))
-                                    face = [pose_world[i] for i in range(1,9) if visible(i,torso_conf)]
-                                    head3d = head_top_height(shoulder_center,body[1],torso3d,face)
+                        finite_world = {i for i,p in enumerate(pose_world) if all(isfinite(x) for x in p)}
+                        shoulders3d = [pose_world[i] for i in shoulders if i in finite_world]
+                        hips3d = [pose_world[i] for i in hips if i in finite_world]
+                        face3d = [pose_world[i] for i in face if i in finite_world]
+                        up_vectors = [tuple(a-b for a,b in zip(pose_world[s],pose_world[hip]))
+                                      for s,hip in ((11,23),(12,24))
+                                      if s in shoulders and hip in hips and {s,hip} <= finite_world]
+                        if up_vectors:
+                            up = tuple(sum(axis)/len(up_vectors) for axis in zip(*up_vectors))
+                            length = hypot(*up)
+                            if length >= .08:
+                                torso3d = length
+                                if len(shoulders3d) == 2:
+                                    body = torso_frame(*shoulders3d,up)
+                                up3d = body[1] if body else tuple(x/length for x in up)
+                        if torso3d is None and len(shoulders3d) == 2:
+                            width3d = hypot(*(a-b for a,b in zip(*shoulders3d)))
+                            if width3d >= .08:
+                                torso3d = 1.25*width3d
+                        if torso3d is not None and shoulders3d:
+                            center3d = tuple(sum(axis)/len(shoulders3d) for axis in zip(*shoulders3d))
+                            head3d = head_top_height(center3d,up3d,torso3d,face3d)
                     scales = [distance(px(s),px(hip)) for s,hip in ((11,23),(12,24))
                               if visible(s,.3) and visible(hip,.3)]
                     if not scales and all(visible(i,.3) for i in (11,12)):
                         scales = [1.25*distance(px(11),px(12))]
                     torso_scale = max([30.,*scales])
-                    shoulders2d = [px(i) for i in (11,12) if visible(i,.30)]
+                    shoulders2d = [px(i) for i in shoulders]
                     shoulder_center2d = (tuple(sum(v[k] for v in shoulders2d)/len(shoulders2d) for k in range(2))
                                          if shoulders2d else None)
-                    face2d = [px(i) for i in range(1,9) if visible(i,.30)]
-                    head2d = head_top_height(shoulder_center2d,(0.,-1.),torso_scale,face2d)
+                    head2d = head_top_height(shoulder_center2d,(0.,-1.),torso_scale,[px(i) for i in face])
                     for a,b in EDGES:
                         if visible(a) and visible(b):
                             cv2.line(frame,px(a),px(b),(180,180,180),2)
                     for i in {i for edge in EDGES for i in edge}:
                         if visible(i):
                             cv2.circle(frame,px(i),4,(220,160,40),-1)
-                    for side,(s,e,r,hip) in ARMS.items():
+                    for side,(s,e,r) in ARMS.items():
                         active = (gesture.locked is not None and gesture.arm == side
                                   or gesture.blocked and gesture.blocked_arm == side
                                   or gesture.candidate == (side,TOGGLE_ALL))
@@ -183,31 +200,35 @@ def run(args):
                         shoulder = px(s) if visible(s,wrist_conf) else None
                         angle = elbow_angle(shoulder,elbow,wrist) if shoulder else 180.
                         world_arm = None
-                        if pose_world is not None and shoulder is not None:
+                        if shoulder is not None and {s,e,r} <= finite_world:
                             points3d = (pose_world[s],pose_world[e],pose_world[r])
                             angle3d = elbow_angle_3d(*points3d)
                             if angle3d is not None and isfinite(angle3d):
                                 angle = angle3d
                                 world_arm = points3d
-                        # For selection only, require shoulder and a non-vertical-low arm.
-                        hips = [px(i)[1] for i in (hip, 24 if hip == 23 else 23) if visible(i,.30)]
-                        eligible = (shoulder is not None and angle >= args.angle
-                                    and distance(elbow,wrist) >= 15
-                                    and (wrist[1] < max(hips)+.1*torso_scale if hips
-                                         else wrist[1] < shoulder[1]+.65*torso_scale))
-                        name = target_for(elbow,wrist,points,args.tolerance) if eligible else None
+                        # Pixel heights are only a fallback for a level camera.
+                        if args.camera_tilt and world_arm is None:
+                            continue
+                        eligible = False
                         global_eligible, global_sustain = False, None
                         toggle_pose, toggle_sustain, rest_pose = False, None, None
                         if shoulder is not None:
                             global_eligible, global_sustain, rest_pose = arm_posture(
-                                (shoulder,elbow,wrist),angle,world_arm,body[1] if body else None)
-                            # ON/OFF no longer checks the orientation of either arm segment.
-                            if pose_world is not None and body is not None and head3d is not None:
-                                overhead_args = (pose_world[r],angle,body[1],head3d,torso3d)
+                                (shoulder,elbow,wrist),angle,world_arm,up3d)
+                            if world_arm is not None:
+                                s3,e3,r3 = world_arm
+                                # shortcut: use upper-arm proportions until torso calibration is available.
+                                scale = torso3d or 1.6*hypot(*(a-b for a,b in zip(s3,e3)))
+                                head = head3d if head3d is not None else head_top_height(s3,up3d,scale,face3d)
+                                height_ok = pointing_height_ok(s3,r3,hips3d,up3d,scale)
+                                overhead_args = (r3,angle,up3d,head,scale)
                             else:
+                                height_ok = pointing_height_ok(shoulder,wrist,[px(i) for i in hips],(0.,-1.),torso_scale)
                                 overhead_args = (wrist,angle,(0.,-1.),head2d,torso_scale)
+                            eligible = height_ok and angle >= args.angle and distance(elbow,wrist) >= 15
                             toggle_pose = overhead_arm(*overhead_args) is True
                             toggle_sustain = overhead_arm(*overhead_args,relaxed=True)
+                        name = target_for(elbow,wrist,points,args.tolerance) if eligible else None
                         arms[side] = dict(angle=angle,target=name,eligible=eligible,
                                           global_eligible=global_eligible,global_sustain=global_sustain,
                                           toggle_pose=toggle_pose,toggle_sustain=toggle_sustain,arm_rest=rest_pose)
@@ -248,9 +269,10 @@ def run(args):
                         elif args.rotation_mode == "axial":
                             rotation = axial_angle(hand_world[i])
                         # Pause a locked gesture for one frame to rebase when its rotation frame changes.
-                        elif pose_world is not None and not (gesture.locked and body_frame_changed):
-                            _,e,r,_ = ARMS[side]
-                            rotation = anatomical_rotation(hand_world[i],pose_world[e],pose_world[r],body)
+                        elif not (gesture.locked and body_frame_changed):
+                            _,e,r = ARMS[side]
+                            if {e,r} <= finite_world:
+                                rotation = anatomical_rotation(hand_world[i],pose_world[e],pose_world[r],body)
                     toggle_hand = toggle_hand_state(hand_world[i]) if arms[side]["toggle_sustain"] else None
                     arms[side].update(hand=state, rotation=rotation,toggle_hand=toggle_hand)
                     color = ((220,100,255) if global_arm else
@@ -325,6 +347,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--camera",type=int,default=0)
+    parser.add_argument("--camera-tilt",type=float,default=0.,help="Downward camera tilt in degrees from horizontal (0 to 90).")
     parser.add_argument("--width",type=int,choices=[640,1280,1920],default=640)
     parser.add_argument("--hold",type=float,default=0.8)
     parser.add_argument("--toggle-hold",type=float,default=DEFAULT_TOGGLE_HOLD,help="Verified seconds holding a closed fist overhead (default: %(default)s).")
@@ -340,6 +363,8 @@ def main():
     parser.add_argument("--reverse-rotation",action="store_true")
     parser.add_argument("--download-model",action="store_true",help="Download the official model once, then exit.")
     args = parser.parse_args()
+    if not 0 <= args.camera_tilt <= 90:
+        parser.error("--camera-tilt must be between 0 and 90 degrees.")
     if not 8 <= args.min_hand_pixels <= 100 or not 0 < args.sensitivity <= 10 or not .5 <= args.toggle_hold <= 10 or not 0 < args.toggle_grace <= 1 or not 0 < args.global_hold <= 10 or args.hold <= 0 or not 0 < args.angle <= 180 or not 0 < args.tolerance < 90 or not 0 <= args.confidence <= 1:
         parser.error("Invalid detection settings.")
     if args.download_model:
