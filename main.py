@@ -7,7 +7,7 @@ from pathlib import Path
 
 from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, DEFAULT_TOGGLE_HOLD, arm_posture, arm_points_away_from_rest, camera_vertical,
                       overhead_arm, head_top_height, pointing_height_ok, distance, elbow_angle, target_for,
-                      hand_state, toggle_hand_state, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
+                      hand_state, toggle_observation, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
                       anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough)
 
 ROOT = Path(__file__).resolve().parent
@@ -66,6 +66,28 @@ def lamp_labels(room):
     return positions,set(outside)
 
 
+def retry_toggle_hand(rgb, wrist, forearm_span, detect, minimum):
+    import cv2
+
+    height,width = rgb.shape[:2]
+    x,y = wrist
+    radius = int(min(.18*min(width,height),max(22,.7*forearm_span)))
+    left,top = max(0,x-radius),max(0,y-radius)
+    crop = rgb[top:y+radius,left:x+radius]
+    h,w = crop.shape[:2]
+    if min(h,w) < 16:
+        return None
+    scale = max(1.,224/max(h,w))
+    result = detect(cv2.resize(crop,None,fx=scale,fy=scale,interpolation=cv2.INTER_LINEAR))
+    if len(result.hand_landmarks) != 1 or len(result.hand_world_landmarks) != 1:
+        return None
+    pixels = [(left+p.x*w,top+p.y*h) for p in result.hand_landmarks[0]]
+    if not pixels or distance(wrist,pixels[0]) > max(8,.45*radius):
+        return None
+    world = [(p.x,p.y,p.z) for p in result.hand_world_landmarks[0]]
+    return toggle_observation(pixels,world,minimum)
+
+
 def run(args):
     import cv2
     import mediapipe as mp
@@ -88,6 +110,11 @@ def run(args):
         running_mode=mp.tasks.vision.RunningMode.VIDEO,
         num_hands=2, min_hand_detection_confidence=.6,
         min_hand_presence_confidence=.6, min_tracking_confidence=.6,
+    )
+    crop_options = mp.tasks.vision.HandLandmarkerOptions(
+        base_options=mp.tasks.BaseOptions(model_asset_path=str(HAND_MODEL)),
+        running_mode=mp.tasks.vision.RunningMode.IMAGE,
+        num_hands=1, min_hand_detection_confidence=.5, min_hand_presence_confidence=.5,
     )
     lamps, targets = {}, {}
     gesture = Gesture(hold=args.hold, sensitivity=args.sensitivity, reverse=args.reverse_rotation, global_hold=args.global_hold, toggle_hold=args.toggle_hold, toggle_grace=args.toggle_grace)
@@ -155,7 +182,11 @@ def run(args):
         cv2.namedWindow(WINDOW, cv2.WINDOW_AUTOSIZE)
         cv2.setMouseCallback(WINDOW, mouse)
         with (mp.tasks.vision.PoseLandmarker.create_from_options(options) as model,
-              mp.tasks.vision.HandLandmarker.create_from_options(hand_options) as hand_model):
+              mp.tasks.vision.HandLandmarker.create_from_options(hand_options) as hand_model,
+              mp.tasks.vision.HandLandmarker.create_from_options(crop_options) as crop_model):
+            def detect_crop(rgb):
+                return crop_model.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=rgb))
+
             while True:
                 ok, frame = cap.read()
                 if not ok:
@@ -258,6 +289,7 @@ def run(args):
                         if not all(visible(i,wrist_conf) for i in (e,r)):
                             continue
                         elbow, wrist = px(e),px(r)
+                        forearm_span = distance(elbow,wrist)
                         shoulder = px(s) if visible(s,wrist_conf) else None
                         angle = elbow_angle(shoulder,elbow,wrist) if shoulder else 180.
                         world_arm = None
@@ -286,7 +318,7 @@ def run(args):
                             else:
                                 height_ok = pointing_height_ok(shoulder,wrist,[px(i) for i in hips],(0.,-1.),torso_scale)
                                 overhead_args = (wrist,angle,(0.,-1.),head2d,torso_scale)
-                            eligible = height_ok and angle >= args.angle and distance(elbow,wrist) >= 15
+                            eligible = height_ok and angle >= args.angle and forearm_span >= 15
                             toggle_pose = overhead_arm(*overhead_args) is True
                             toggle_sustain = overhead_arm(*overhead_args,relaxed=True)
                         name = target_for(elbow,wrist,points,args.tolerance) if eligible else None
@@ -303,7 +335,8 @@ def run(args):
                                         name = spatial_target(*camera_arm[1:],spatial_lamps,args.tolerance)
                         arms[side] = dict(angle=angle,target=name,eligible=eligible,
                                           global_eligible=global_eligible,global_sustain=global_sustain,
-                                          toggle_pose=toggle_pose,toggle_sustain=toggle_sustain,arm_rest=rest_pose)
+                                          toggle_pose=toggle_pose,toggle_sustain=toggle_sustain,arm_rest=rest_pose,
+                                          forearm_span=forearm_span)
                         if side in camera_arms:
                             camera_arm = camera_arms[side]
                             arms[side].update(spatial=True,upper_arm=camera_arm[1]-camera_arm[0])
@@ -317,7 +350,7 @@ def run(args):
                               wrist[0]+5,wrist[1]-8,color)
                         if room is None and eligible and not toggle_pose:
                             dx,dy = wrist[0]-elbow[0],wrist[1]-elbow[1]
-                            length = max(1,distance(elbow,wrist))
+                            length = max(1,forearm_span)
                             end = (int(wrist[0]+dx/length*2*w),int(wrist[1]+dy/length*2*w))
                             cv2.line(frame,wrist,end,color,2,cv2.LINE_AA)
                 has_body_frame = body is not None
@@ -328,8 +361,11 @@ def run(args):
                     if i >= len(hand_world):
                         continue
                     p = hand_pixels[i]
+                    if arms[side]["toggle_sustain"]:
+                        arms[side]["toggle_hand"] = toggle_observation(p,hand_world[i],args.min_hand_pixels)
                     if not hand_large_enough(p,args.min_hand_pixels):
-                        label(frame,"HAND TOO SMALL",p[0][0]+5,p[0][1]+18)
+                        if not arms[side]["toggle_sustain"]:
+                            label(frame,"HAND TOO SMALL",p[0][0]+5,p[0][1]+18)
                         continue
                     local_hand = hand_state(hand_world[i])
                     if side in camera_arms and local_hand == "POINTING":
@@ -356,8 +392,7 @@ def run(args):
                             _,e,r = ARMS[side]
                             if {e,r} <= finite_world:
                                 rotation = anatomical_rotation(hand_world[i],pose_world[e],pose_world[r],body)
-                    toggle_hand = toggle_hand_state(hand_world[i]) if arms[side]["toggle_sustain"] else None
-                    arms[side].update(hand=state, rotation=rotation,toggle_hand=toggle_hand)
+                    arms[side].update(hand=state, rotation=rotation)
                     color = ((220,100,255) if global_arm else
                              (100,235,100) if state == "OPEN_HAND" else (255,180,90))
                     for a,b in HAND_EDGES:
@@ -367,10 +402,24 @@ def run(args):
                     hand_label = (("ALL: fist closed" if state == "CLOSED_FIST" else
                                    "ALL: hand uncertain" if state == "UNKNOWN" else "ALL: ready")
                                   if global_arm else state)
-                    if arms[side]["toggle_sustain"]:
-                        hand_label = ("ALL: fist closed" if toggle_hand == "CLOSED_FIST" else
-                                      "ALL: hand not tracked" if toggle_hand is None else "ALL: non-closed")
-                    label(frame,hand_label, p[0][0]+5,p[0][1]+18,color)
+                    if not arms[side]["toggle_sustain"]:
+                        label(frame,hand_label, p[0][0]+5,p[0][1]+18,color)
+                overhead = [side for side,data in arms.items() if data["toggle_sustain"]]
+                if (len(overhead) == 1 and lamps and gesture.locked is None and not gesture.blocked
+                        and pending_lamp is None and not placing_coordinates):
+                    side = overhead[0]
+                    data = arms[side]
+                    has_pose = data["toggle_pose"] or gesture.candidate == (side,TOGGLE_ALL)
+                    if has_pose and data.get("toggle_hand") in (None,"UNKNOWN"):
+                        retry = retry_toggle_hand(rgb,wrists[side][0],data["forearm_span"],detect_crop,args.min_hand_pixels)
+                        if retry is not None:
+                            data["toggle_hand"] = retry
+                for side in overhead:
+                    hand = arms[side].get("toggle_hand")
+                    x,y = wrists[side][0]
+                    hand_label = {"CLOSED_FIST":"ALL: fist closed", "UNKNOWN":"ALL: fist uncertain",
+                                  "NOT_FIST":"ALL: close fist"}.get(hand,"ALL: show fist")
+                    label(frame,hand_label,x+5,y+18,(255,200,80))
                 if pending_lamp is None and not placing_coordinates:
                     gesture.update(now,arms,lamps)
                 for name,p in points.items():

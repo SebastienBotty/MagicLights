@@ -1,10 +1,15 @@
 import math
 import unittest
+from types import SimpleNamespace
+
+import numpy as np
+
 from geometry import (elbow_angle, target_for, Gesture, Lamp, hand_state,
                       dial_angle, axial_angle, angle_delta, match_hands,
                       camera_vertical, pointing_height_ok,
                       anatomical_rotation, torso_frame, rotation_step, hand_large_enough,
                       elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest, arm_posture, TOGGLE_ALL, toggle_hand_state)
+from main import retry_toggle_hand
 
 
 def arm(angle=170, target="L1", rotation=0., hand="POINTING"):
@@ -763,6 +768,37 @@ class ToggleAllTest(unittest.TestCase):
         self.assertEqual(toggle_hand_state(mixed),"CLOSED_FIST")
         self.assertEqual(toggle_hand_state(hand_points([0,0,0,1])),"NOT_FIST")
         self.assertIsNone(toggle_hand_state([(0.,0.,0.)]*21))
+
+    def test_compact_fist_remains_detectable_when_one_finger_is_unreliable(self):
+        points = hand_points([0]*4)
+        for m in (5,9,13):
+            x,y,z = points[m]
+            for step,direction in enumerate((0,45,103),1):
+                radians = math.radians(direction)
+                y += math.cos(radians)
+                z += math.sin(radians)
+                points[m+step] = (x,y,z)
+        points[19] = points[18]
+        for yaw in (0,90,180,270):
+            angled = [rotate(rotate(point,"y",yaw),"x",40) for point in points]
+            self.assertEqual(toggle_hand_state(angled),"CLOSED_FIST")
+
+    def test_wrist_crop_retries_in_original_pixel_coordinates(self):
+        frame = np.zeros((120,160,3),dtype=np.uint8)
+        world = [SimpleNamespace(x=x,y=y,z=z) for x,y,z in hand_points([0]*4)]
+
+        def find_hand(span, wrist_offset=0):
+            def detect(crop):
+                self.assertEqual(crop.shape,(224,224,3))
+                points = [SimpleNamespace(x=.5+wrist_offset,y=.5) for _ in range(21)]
+                points[5].x -= span/2
+                points[17].x += span/2
+                return SimpleNamespace(hand_landmarks=[points],hand_world_landmarks=[world])
+            return detect
+
+        self.assertEqual(retry_toggle_hand(frame,(80,60),30,find_hand(.30),16),"CLOSED_FIST")
+        self.assertIsNone(retry_toggle_hand(frame,(80,60),30,find_hand(.10),16))
+        self.assertIsNone(retry_toggle_hand(frame,(80,60),30,find_hand(.30,.35),16))
 
     def test_dim_commit_prevents_overhead_toggle_during_cooldown(self):
         self.g.update(0,global_arm(),self.lamps)

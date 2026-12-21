@@ -116,20 +116,28 @@ def global_hand_state(points):
 
 
 def toggle_hand_state(points):
-    """Fist classification only for overhead ON/OFF; None means invalid tracking."""
-    if len(points) != 21 or not all(isfinite(x) for p in points for x in p):
+    """Classify an overhead fist from bend and compactness in 3D."""
+    if len(points) != 21:
         return None
-    bent = extended = 0
+    valid = bent = extended = 0
     for m in (5,9,13,17):
-        pip = _joint_angle(points[m],points[m+1],points[m+2])
-        dip = _joint_angle(points[m+1],points[m+2],points[m+3])
+        base,pip_joint,dip_joint,tip = points[m:m+4]
+        if not all(isfinite(x) for joint in (base,pip_joint,dip_joint,tip) for x in joint):
+            continue
+        pip = _joint_angle(base,pip_joint,dip_joint)
+        dip = _joint_angle(pip_joint,dip_joint,tip)
         if pip is None or dip is None:
-            return None
-        if pip <= 128 or dip <= 115:
+            continue
+        valid += 1
+        length = sum(hypot(*_sub(b,a)) for a,b in zip(points[m:m+3],points[m+1:m+4]))
+        compactness = hypot(*_sub(tip,base))/length
+        if pip <= 128 or dip <= 115 or compactness <= .78:
             bent += 1
         elif pip >= 145 and dip >= 130:
             extended += 1
-    # Tolerate one uncertain finger, but never a visibly extended fourth finger.
+    if valid < 3:
+        return None
+    # Tolerate one unreliable finger, but never a visibly extended fourth finger.
     if bent >= 3 and extended == 0:
         return "CLOSED_FIST"
     if extended:
@@ -356,6 +364,13 @@ def hand_large_enough(points, minimum=16):
     return (len(points) == 21 and all(isfinite(x) for p in points for x in p)
             and max(distance(points[a],points[b]) for a,b in
                     ((0,5),(0,9),(0,13),(0,17),(5,17))) >= minimum)
+
+
+def toggle_observation(pixels, world, minimum):
+    # A sideways fist needs less visible palm width than a wrist-rotation measurement.
+    if hand_large_enough(pixels,max(8,.65*minimum)):
+        return toggle_hand_state(world)
+    return None
 
 
 def angle_delta(current, previous):

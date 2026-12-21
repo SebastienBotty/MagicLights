@@ -46,6 +46,7 @@ Après une commande globale d'allumage ou d'extinction, la détection se réarme
 - Pour le réglage de la luminosité, l'épaule, le coude, le poignet et la main du bras actif doivent rester suivis. Quand les hanches sont hors champ, le simulateur utilise l'inclinaison de la caméra pour calculer la hauteur du bras. La rotation du poignet reste calculée en 3D, avec une compensation réduite des mouvements du corps.
 - La posture du bras peut être reconnue de face, de trois quarts, de profil et de dos lorsque MediaPipe suit les articulations et la main. Utiliser le bras le plus visible si l'autre est masqué.
 - Filtrage des petites variations, seuils de maintien et tolérances de posture.
+- Pour la commande globale marche/arrêt, le programme vérifie le repli des doigts en 3D. Si un seul bras est levé et que la main est mal suivie, il relance la détection autour du poignet. Le poing doit rester visible pour que le maintien soit compté.
 - Suspension du réglage en cas de perte de suivi ou de geste ambigu, afin d'éviter les changements brusques de luminosité.
 - Traitement vidéo entièrement local pendant l'utilisation.
 
