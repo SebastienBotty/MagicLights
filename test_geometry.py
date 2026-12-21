@@ -9,7 +9,7 @@ from geometry import (elbow_angle, target_for, Gesture, Lamp, hand_state,
                       camera_vertical, pointing_height_ok,
                       anatomical_rotation, torso_frame, rotation_step, hand_large_enough,
                       elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest, arm_posture, TOGGLE_ALL, toggle_hand_state)
-from main import retry_toggle_hand
+from main import keep_global_arm, recover_partial_pose, retry_toggle_hand
 
 
 def arm(angle=170, target="L1", rotation=0., hand="POINTING"):
@@ -71,6 +71,35 @@ class GeometryTest(unittest.TestCase):
         self.assertEqual(match_hands({"left":((10,10),100),"right":((12,10),100)},
                                      [(11,10)]),{})
         self.assertEqual(match_hands({"left":((0,0),100)},[(200,200)]),{})
+
+    def test_partial_pose_recovery_maps_only_the_arm_near_a_visible_hand(self):
+        frame = np.zeros((100,160,3),dtype=np.uint8)
+        hand = [(120,25)]*21
+        hand[9] = (120,35)
+
+        def detect(crop):
+            if crop.shape == frame.shape:
+                return SimpleNamespace(pose_landmarks=[])
+            self.assertEqual(crop.shape,(100,110,3))
+            marks = [SimpleNamespace(x=.5,y=.5,z=0.,visibility=0.) for _ in range(33)]
+            for index,x,y in ((12,108,65),(14,115,41),(16,120,25),
+                              (11,65,65),(13,68,41),(15,70,25)):
+                marks[index] = SimpleNamespace(x=(x-43)/110,y=y/100,z=0.,visibility=.5)
+            return SimpleNamespace(pose_landmarks=[marks])
+
+        pose,matched = recover_partial_pose(frame,[hand],.38,detect)
+        self.assertEqual(matched,{"right"})
+        self.assertAlmostEqual(pose.pose_landmarks[0][16].x,.75)
+
+    def test_partial_pose_keeps_the_same_wrist_if_model_switches_sides(self):
+        marks = [SimpleNamespace(x=.1,y=.1) for _ in range(33)]
+        wrist = SimpleNamespace(x=.75,y=.25)
+        marks[15] = wrist
+        pose = SimpleNamespace(pose_landmarks=[marks],pose_world_landmarks=[])
+        self.assertFalse(keep_global_arm(pose,{"left"},"right",(20,25),160,100))
+        self.assertIs(marks[15],wrist)
+        self.assertTrue(keep_global_arm(pose,{"left"},"right",(118,25),160,100))
+        self.assertIs(marks[16],wrist)
 
 
 # Synthetic 3D geometry with the hand and pose in distinct coordinate origins.
@@ -516,6 +545,13 @@ class GlobalGestureTest(unittest.TestCase):
         self.g.update(2,both,self.lamps)
         self.assertIsNone(self.g.locked)
 
+    def test_global_dim_ignores_an_untracked_other_hand(self):
+        for t in (0.,.51):
+            hidden = global_arm(side="left",hand=None,rotation=None)["left"]
+            hidden["toggle_pose"] = True
+            self.g.update(t,{**global_arm(),"left":hidden},self.lamps)
+        self.assertEqual(self.g.locked,ALL_LAMPS)
+
     def test_global_anatomical_roll(self):
         self.update(0,rotation=anatomical())
         self.update(.6,rotation=anatomical())
@@ -726,6 +762,11 @@ class ToggleAllTest(unittest.TestCase):
         self.g.update(.5,toggle_arm(),self.lamps)
         self.assertTrue(self.g.toggle_committed)
         self.assertFalse(any(lamp.on for lamp in self.lamps.values()))
+
+    def test_incomplete_other_pose_does_not_veto_confirmed_fist(self):
+        for i in range(6):
+            self.g.update(i*.1,{**toggle_arm(),**toggle_arm(side="left",rest=False,hand=None)},self.lamps)
+        self.assertTrue(self.g.toggle_committed)
 
     def test_reject_other_bent_arm(self):
         for i in range(15):

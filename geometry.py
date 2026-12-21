@@ -446,6 +446,14 @@ class Gesture:
                 return self.toggle_hold
         return self.hold
 
+    @property
+    def global_tracking_arm(self):
+        if self.locked == ALL_LAMPS:
+            return self.arm
+        if self.candidate and self.candidate[1] in (ALL_LAMPS,TOGGLE_ALL):
+            return self.candidate[0]
+        return None
+
     def _reset_toggle_hold(self):
         self.toggle_elapsed = 0.
         self.toggle_last_valid = None
@@ -629,44 +637,39 @@ class Gesture:
                     lamp.on = True  # global adjustment includes already saturated lamps
             return
         overhead = [side for side,data in arms.items()
-                    if lamps and data.get("toggle_pose",False)]
+                    if lamps and data.get("toggle_pose") and data.get("toggle_hand") in (
+                        "CLOSED_FIST","NOT_FIST","OPEN_HAND","POINTING")]
+        raised = [side for side,data in arms.items()
+                  if lamps and data.get("global_eligible") and global_hand_usable(data.get("hand"))
+                  and rotation_valid(data.get("rotation"))]
         # Keep an in-progress hold through brief uncertainty; never count unseen time.
         if self.candidate and self.candidate[1] == TOGGLE_ALL:
             side = self.candidate[0]
-            other = "left" if side == "right" else "right"
-            data, opposite = arms.get(side,{}), arms.get(other,{})
+            data = arms.get(side,{})
             sustain = data.get("toggle_sustain",data.get("toggle_pose"))
             hand = data.get("toggle_hand")
             if (not lamps or (self.toggle_last_seen is not None
                               and now-self.toggle_last_seen > self.toggle_grace)
-                    or any(s != side for s in overhead) or sustain is False
-                    or opposite.get("arm_rest") is False
+                    or any(s != side for s in overhead+raised) or sustain is False
                     or hand in ("NOT_FIST","OPEN_HAND","POINTING")):
                 self.candidate = None
                 self._reset_toggle_hold()
             else:
                 self._update_toggle_hold(now,side,sustain is True and hand == "CLOSED_FIST",lamps)
                 return
-        raised = [side for side,data in arms.items()
-                  if lamps and data.get("global_eligible",False)]
         key = None
-        if overhead:
-            # A visible raised opposite arm vetoes the hold; it may be out of frame.
-            if len(overhead) == 1:
-                side = overhead[0]
-                other = "left" if side == "right" else "right"
-                if (arms[side].get("toggle_hand") == "CLOSED_FIST"
-                        and arms.get(other,{}).get("arm_rest") is not False):
-                    key = (side,TOGGLE_ALL)
-        elif raised:
-            # Both arms raised is ambiguous. Wait for one arm and a usable palm orientation.
-            key = ((raised[0],ALL_LAMPS) if len(raised) == 1
-                   and global_hand_usable(arms[raised[0]].get("hand"))
-                   and rotation_valid(arms[raised[0]].get("rotation")) else None)
+        fists = [side for side in overhead if arms[side]["toggle_hand"] == "CLOSED_FIST"]
+        if fists:
+            # Only a second tracked arm in a global pose makes the gesture ambiguous.
+            if len(overhead) == 1 and not any(side != fists[0] for side in raised):
+                key = (fists[0],TOGGLE_ALL)
+        elif len(raised) == 1:
+            key = (raised[0],ALL_LAMPS)
         if key is None:
+            global_pose = any(data.get("toggle_pose") or data.get("global_eligible") for data in arms.values())
             viable = [(side,data["target"]) for side,data in arms.items()
                       if data["eligible"] and data["target"] in lamps
-                      and (data.get("spatial") or not (overhead or raised))
+                      and (data.get("spatial") or not global_pose)
                       and (data.get("hand") in ("POINTING","OPEN_HAND")
                            or data.get("spatial") and data.get("hand") is None)]
             key = viable[0] if len(viable) == 1 else None

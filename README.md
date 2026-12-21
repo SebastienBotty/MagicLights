@@ -47,6 +47,7 @@ Après une commande globale d'allumage ou d'extinction, la détection se réarme
 - La posture du bras peut être reconnue de face, de trois quarts, de profil et de dos lorsque MediaPipe suit les articulations et la main. Utiliser le bras le plus visible si l'autre est masqué.
 - Filtrage des petites variations, seuils de maintien et tolérances de posture.
 - Pour la commande globale marche/arrêt, le programme vérifie le repli des doigts en 3D. Si un seul bras est levé et que la main est mal suivie, il relance la détection autour du poignet. Le poing doit rester visible pour que le maintien soit compté.
+- Si un obstacle masque une partie du corps et que la main reste détectée, le simulateur réessaie de suivre l'épaule, le coude et le poignet autour de cette main. Ce suivi partiel permet les commandes globales, y compris si l'autre bras ou les hanches sont masqués. Si le bras actif ne peut plus être suivi, le réglage se met en pause.
 - Suspension du réglage en cas de perte de suivi ou de geste ambigu, afin d'éviter les changements brusques de luminosité.
 - Traitement vidéo entièrement local pendant l'utilisation.
 
