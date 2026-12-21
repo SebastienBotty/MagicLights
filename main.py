@@ -279,7 +279,7 @@ def run(args):
                     cv2.circle(frame,p,18,color,3)
                     label(frame,f"{name} {'ON' if lamp.on else 'OFF'} {lamp.brightness}%",p[0]+20,p[1],color)
                 if gesture.toggle_committed:
-                    status = f"ALL {'ON' if gesture.toggle_result else 'OFF'} - lower arm to rearm"
+                    status = f"ALL {'ON' if gesture.toggle_result else 'OFF'} - lower arm or open fist to rearm"
                 elif gesture.global_committed:
                     status = "ALL SAVED - rearming"
                 elif gesture.paused:

@@ -624,6 +624,20 @@ class ToggleAllTest(unittest.TestCase):
         self.update(2.05,overhead=False,rest=True)
         self.assertFalse(self.g.blocked)
 
+    def test_opening_same_hand_rearms_without_lowering(self):
+        self.toggle()
+        for t in (1.1,1.4):
+            self.g.update(t,toggle_arm(side="left",hand="NOT_FIST"),self.lamps)
+        self.assertTrue(self.g.blocked)
+        self.update(1.5,hand="NOT_FIST")
+        self.update(1.6,hand="UNKNOWN")
+        self.update(1.7,hand="NOT_FIST")
+        self.assertTrue(self.g.blocked)
+        self.update(2.0,hand="NOT_FIST")
+        self.assertFalse(self.g.blocked)
+        self.toggle(start=2.1)
+        self.assertTrue(all(lamp.on for lamp in self.lamps.values()))
+
     def test_both_arms_ambiguous_and_empty_group(self):
         for i,state in enumerate(("OPEN_HAND","CLOSED_FIST","UNKNOWN","CLOSED_FIST")):
             both={**toggle_arm(hand=state),**toggle_arm(side="left",hand=state)}
@@ -673,11 +687,15 @@ class ToggleAllTest(unittest.TestCase):
         self.assertIsNone(self.g.candidate)
         self.assertFalse(self.g.toggle_committed)
 
-    def test_other_arm_must_be_observed_low(self):
-        for i in range(15):
-            self.g.update(i*.1,toggle_arm(),self.lamps)
-        self.assertIsNone(self.g.candidate)
-        self.toggle(start=2.)
+    def test_other_arm_may_be_out_of_frame_during_hold(self):
+        for i in range(10):
+            arms = toggle_with_other_arm() if i%2 else toggle_arm()
+            self.g.update(i*.1,arms,self.lamps)
+        self.assertEqual(self.g.candidate,("right",TOGGLE_ALL))
+        self.assertFalse(self.g.toggle_committed)
+        self.g.update(1.,toggle_arm(),self.lamps)
+        self.assertTrue(self.g.toggle_committed)
+        self.assertFalse(any(lamp.on for lamp in self.lamps.values()))
 
     def test_reject_other_bent_arm(self):
         for i in range(15):

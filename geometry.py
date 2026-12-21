@@ -485,7 +485,7 @@ class Gesture:
             # The on/off command and tracking-loss recovery still check the same arm.
             data = arms.get(self.blocked_arm)
             if self.toggle_committed:
-                if data and data.get("arm_rest") is True:
+                if data and (data.get("arm_rest") is True or global_hand_usable(data.get("toggle_hand"))):
                     if self._release(now,"toggle_rearm"):
                         self.reset()
                 else:
@@ -601,20 +601,18 @@ class Gesture:
                 self.candidate = None
                 self._reset_toggle_hold()
             else:
-                self._update_toggle_hold(now,side,
-                                         sustain is True and opposite.get("arm_rest") is True
-                                         and hand == "CLOSED_FIST",lamps)
+                self._update_toggle_hold(now,side,sustain is True and hand == "CLOSED_FIST",lamps)
                 return
         raised = [side for side,data in arms.items()
                   if lamps and data.get("global_eligible",False)]
         if overhead:
-            # Exactly one overhead arm, closed fist and confirmed lowered other arm.
+            # A visible raised opposite arm vetoes the hold; it may be out of frame.
             key = None
             if len(overhead) == 1:
                 side = overhead[0]
                 other = "left" if side == "right" else "right"
                 if (arms[side].get("toggle_hand") == "CLOSED_FIST"
-                        and arms.get(other,{}).get("arm_rest") is True):
+                        and arms.get(other,{}).get("arm_rest") is not False):
                     key = (side,TOGGLE_ALL)
         elif raised:
             # Both arms raised is ambiguous. Wait for one arm and a usable palm orientation.
