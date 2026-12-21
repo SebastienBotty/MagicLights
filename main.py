@@ -5,7 +5,7 @@ from math import isfinite, hypot
 import urllib.request
 from pathlib import Path
 
-from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, DEFAULT_TOGGLE_HOLD, arm_posture, arm_points_away_from_rest, camera_vertical,
+from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, TOGGLE_HANDS, DEFAULT_TOGGLE_HOLD, arm_posture, arm_points_away_from_rest, camera_vertical,
                       overhead_arm, head_top_height, pointing_height_ok, distance, elbow_angle, target_for,
                       hand_state, toggle_observation, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
                       anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough)
@@ -526,13 +526,13 @@ def run(args):
                 for side in overhead:
                     hand = arms[side].get("toggle_hand")
                     x,y = wrists[side][0]
-                    hand_label = {"CLOSED_FIST":"ALL: fist closed", "UNKNOWN":"ALL: fist uncertain",
-                                  "NOT_FIST":"ALL: close fist"}.get(hand,"ALL: show fist")
+                    hand_label = {"CLOSED_FIST":"ALL: fist closed", "SHAKA":"ALL: shaka",
+                                  "UNKNOWN":"ALL: hand uncertain"}.get(hand,"ALL: show fist or shaka")
                     label(frame,hand_label,x+5,y+18,(255,200,80))
                 if pending_lamp is None and not placing_coordinates:
                     gesture.update(now,arms,lamps)
                 active_arm = gesture.global_tracking_arm
-                if active_arm in matches or (active_arm in arms and arms[active_arm].get("toggle_hand") == "CLOSED_FIST"):
+                if active_arm in matches or (active_arm in arms and arms[active_arm].get("toggle_hand") in TOGGLE_HANDS):
                     last_global_wrist,last_global_seen = wrists[active_arm][0],now
                 for name,p in points.items():
                     lamp = lamps[name]
@@ -570,7 +570,7 @@ def run(args):
                     status = (f"ALL ON/OFF: {gesture.toggle_prompt}" if gesture.candidate[1] == TOGGLE_ALL
                               else f"Selecting {gesture.candidate[1]}: {progress}%")
                 else:
-                    status = "Point: lamp | Bent arm: dim all | Raised arm + hold fist: ON/OFF all"
+                    status = "Point: lamp | Bent arm: dim all | Raised arm + fist or shaka: ON/OFF all"
                 if placing_coordinates:
                     status = f"Lamp X Y Z above floor (m): {distance_text}_ | Enter: save"
                 elif pending_lamp is not None:
@@ -673,7 +673,7 @@ def main():
     optics.add_argument("--intrinsics",type=Path,metavar="ROOM_JSON",help="Reuse the camera optics of a room file with --calibrate-points.")
     parser.add_argument("--width",type=int,choices=[640,1280,1920],default=640)
     parser.add_argument("--hold",type=float,default=0.8)
-    parser.add_argument("--toggle-hold",type=float,default=DEFAULT_TOGGLE_HOLD,help="Verified seconds holding a closed fist overhead (default: %(default)s).")
+    parser.add_argument("--toggle-hold",type=float,default=DEFAULT_TOGGLE_HOLD,help="Verified seconds holding a fist or shaka overhead (default: %(default)s).")
     parser.add_argument("--toggle-grace",type=float,default=.35,help="Maximum tolerated uncertainty; paused time does not count.")
     parser.add_argument("--global-hold",type=float,default=0.5,help="Seconds to hold raised bent-arm pose.")
     parser.add_argument("--angle",type=float,default=150)

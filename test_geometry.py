@@ -824,6 +824,34 @@ class ToggleAllTest(unittest.TestCase):
             angled = [rotate(rotate(point,"y",yaw),"x",40) for point in points]
             self.assertEqual(toggle_hand_state(angled),"CLOSED_FIST")
 
+    def test_shaka_at_different_camera_angles(self):
+        thumb = [(.2,.1,0),(-.25,.25,0),(-.7,.4,0),(-1.15,.55,0)]
+        shaka = hand_points([0,0,0,1])
+        shaka[1:5] = thumb
+        for handedness in (-1,1):
+            for yaw in (0,90,180,270):
+                for pitch in (0,40,65):
+                    angled = [rotate(rotate((handedness*x,y,z),"y",yaw),"x",pitch)
+                              for x,y,z in shaka]
+                    self.assertEqual(toggle_hand_state(angled),"SHAKA")
+
+        for fingers in ([1,0,0,1], [1,1,1,1]):
+            points = hand_points(fingers)
+            points[1:5] = thumb
+            self.assertEqual(toggle_hand_state(points),"NOT_FIST")
+        shaka[4] = (.1,.8,0)
+        self.assertEqual(toggle_hand_state(shaka),"NOT_FIST")
+
+    def test_shaka_toggles_all_after_hold(self):
+        self.toggle(hand="SHAKA")
+        self.assertFalse(any(lamp.on for lamp in self.lamps.values()))
+        self.update(5.49,hand="SHAKA")
+        self.assertTrue(self.g.blocked)
+        self.update(5.5,hand="SHAKA")
+        self.assertFalse(any(lamp.on for lamp in self.lamps.values()))
+        self.toggle(start=5.6,hand="SHAKA")
+        self.assertTrue(all(lamp.on for lamp in self.lamps.values()))
+
     def test_wrist_crop_retries_in_original_pixel_coordinates(self):
         frame = np.zeros((120,160,3),dtype=np.uint8)
         world = [SimpleNamespace(x=x,y=y,z=z) for x,y,z in hand_points([0]*4)]

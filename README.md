@@ -21,7 +21,7 @@ La cible reste verrouillée pendant le réglage, même lorsque le bras ne pointe
 
 - **Luminosité globale** : lever un bras, avant-bras vers le haut et coude fléchi à environ 90°, sans fermer le poing. Maintenir la posture environ 0,5 seconde, puis tourner le poignet.
 - **Validation** : fermer le poing pour figer immédiatement les intensités. Après une seconde, un nouveau réglage peut démarrer en rouvrant la main et en maintenant la posture environ 0,5 seconde, même si le bras n'a pas été abaissé ou est sorti du champ.
-- **Allumage / extinction globale** : lever un seul bras avec un angle au coude d'au moins 130°, placer le poignet au-dessus de la tête et maintenir le poing fermé pendant 0,5 seconde. Garder l'autre bras abaissé, même s'il est hors champ.
+- **Allumage / extinction globale** : lever un seul bras avec un angle au coude d'au moins 130°, placer le poignet au-dessus de la tête et maintenir un poing fermé ou un shaka pendant 0,5 seconde. Pour le shaka, tendre le pouce et l'auriculaire et replier les trois autres doigts. Garder l'autre bras abaissé, même s'il est hors champ.
 
 Si au moins une lampe est allumée, la commande globale éteint toutes les lampes. Dans le cas contraire, elle les allume en conservant leurs niveaux de luminosité précédents.
 
@@ -34,9 +34,9 @@ Si au moins une lampe est allumée, la commande globale éteint toutes les lampe
 | Poing fermé | Valider le réglage |
 | Pointer avec l'index puis plier le coude | Allumer ou éteindre la lampe sélectionnée |
 | Bras fléchi à environ 90° + main non fermée + rotation du poignet | Régler la luminosité de toutes les lampes |
-| Coude à 130° minimum + poing fermé au-dessus de la tête pendant 0,5 s | Allumer ou éteindre toutes les lampes |
+| Coude à 130° minimum + poing fermé ou shaka au-dessus de la tête pendant 0,5 s | Allumer ou éteindre toutes les lampes |
 
-Après une commande globale d'allumage ou d'extinction, la détection se réarme automatiquement après 5 secondes. Si le poing reste levé, un nouveau maintien de 0,5 seconde peut alors déclencher la commande suivante. Aucun nombre précis de doigts levés n'est nécessaire pour le réglage global.
+Après une commande globale d'allumage ou d'extinction, la détection se réarme automatiquement après 5 secondes. Si le geste reste visible au-dessus de la tête, un nouveau maintien de 0,5 seconde peut alors déclencher la commande suivante. Aucun nombre précis de doigts levés n'est nécessaire pour le réglage global.
 
 ## Détection et stabilité
 
@@ -46,7 +46,7 @@ Après une commande globale d'allumage ou d'extinction, la détection se réarme
 - Pour le réglage de la luminosité, l'épaule, le coude, le poignet et la main du bras actif doivent rester suivis. Quand les hanches sont hors champ, le simulateur utilise l'inclinaison de la caméra pour calculer la hauteur du bras. La rotation du poignet reste calculée en 3D, avec une compensation réduite des mouvements du corps.
 - La posture du bras peut être reconnue de face, de trois quarts, de profil et de dos lorsque MediaPipe suit les articulations et la main. Utiliser le bras le plus visible si l'autre est masqué.
 - Filtrage des petites variations, seuils de maintien et tolérances de posture.
-- Pour la commande globale marche/arrêt, le programme vérifie le repli des doigts en 3D. Si un seul bras est levé et que la main est mal suivie, il relance la détection autour du poignet. Le poing doit rester visible pour que le maintien soit compté.
+- Pour la commande globale marche/arrêt, le programme vérifie la position des doigts en 3D. Si un seul bras est levé et que la main est mal suivie, il relance la détection autour du poignet. La main doit rester visible pour que le maintien soit compté.
 - Si un obstacle masque une partie du corps et que la main reste détectée, le simulateur réessaie de suivre l'épaule, le coude et le poignet autour de cette main. Ce suivi partiel permet les commandes globales, y compris si l'autre bras ou les hanches sont masqués. Si le bras actif ne peut plus être suivi, le réglage se met en pause.
 - Suspension du réglage en cas de perte de suivi ou de geste ambigu, afin d'éviter les changements brusques de luminosité.
 - Traitement vidéo entièrement local pendant l'utilisation.

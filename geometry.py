@@ -4,6 +4,7 @@ from math import acos, atan2, cos, degrees, hypot, isfinite, radians, sin
 
 ALL_LAMPS = "ALL"
 TOGGLE_ALL = "TOGGLE_ALL"
+TOGGLE_HANDS = ("CLOSED_FIST","SHAKA")
 DEFAULT_TOGGLE_HOLD = .5
 
 
@@ -116,10 +117,11 @@ def global_hand_state(points):
 
 
 def toggle_hand_state(points):
-    """Classify an overhead fist from bend and compactness in 3D."""
+    """Recognize an overhead fist or shaka from hand landmarks in 3D."""
     if len(points) != 21:
         return None
-    valid = bent = extended = 0
+    valid = 0
+    bent, extended = [], []
     for m in (5,9,13,17):
         base,pip_joint,dip_joint,tip = points[m:m+4]
         if not all(isfinite(x) for joint in (base,pip_joint,dip_joint,tip) for x in joint):
@@ -132,14 +134,24 @@ def toggle_hand_state(points):
         length = sum(hypot(*_sub(b,a)) for a,b in zip(points[m:m+3],points[m+1:m+4]))
         compactness = hypot(*_sub(tip,base))/length
         if pip <= 128 or dip <= 115 or compactness <= .78:
-            bent += 1
+            bent.append(m)
         elif pip >= 145 and dip >= 130:
-            extended += 1
+            extended.append(m)
     if valid < 3:
         return None
     # Tolerate one unreliable finger, but never a visibly extended fourth finger.
-    if bent >= 3 and extended == 0:
+    if len(bent) >= 3 and not extended:
         return "CLOSED_FIST"
+    if bent == [5,9,13] and extended == [17]:
+        cmc,mcp,ip,tip = points[1:5]
+        if all(isfinite(x) for joint in (cmc,mcp,ip,tip) for x in joint):
+            mcp_angle = _joint_angle(cmc,mcp,ip)
+            ip_angle = _joint_angle(mcp,ip,tip)
+            palm = _sub(points[5],points[17])
+            thumb_side = _unit(palm)
+            if (mcp_angle is not None and mcp_angle >= 130 and ip_angle is not None and ip_angle >= 145
+                    and thumb_side is not None and _dot(_sub(tip,mcp),thumb_side) >= .2*hypot(*palm)):
+                return "SHAKA"
     if extended:
         return "NOT_FIST"
     return "UNKNOWN"
@@ -463,7 +475,7 @@ class Gesture:
     @property
     def toggle_prompt(self):
         progress = min(100,int(100*self.toggle_elapsed/self.toggle_hold))
-        return f"hold fist: {progress}%" + (" (paused)" if self.toggle_paused else "")
+        return f"hold gesture: {progress}%" + (" (paused)" if self.toggle_paused else "")
 
     def _update_toggle_hold(self, now, side, valid, lamps):
         if self.toggle_last_seen is not None and now-self.toggle_last_seen > self.toggle_grace:
@@ -637,8 +649,8 @@ class Gesture:
                     lamp.on = True  # global adjustment includes already saturated lamps
             return
         overhead = [side for side,data in arms.items()
-                    if lamps and data.get("toggle_pose") and data.get("toggle_hand") in (
-                        "CLOSED_FIST","NOT_FIST","OPEN_HAND","POINTING")]
+                    if lamps and data.get("toggle_pose") and data.get("toggle_hand") in
+                    TOGGLE_HANDS + ("NOT_FIST","OPEN_HAND","POINTING")]
         raised = [side for side,data in arms.items()
                   if lamps and data.get("global_eligible") and global_hand_usable(data.get("hand"))
                   and rotation_valid(data.get("rotation"))]
@@ -655,14 +667,14 @@ class Gesture:
                 self.candidate = None
                 self._reset_toggle_hold()
             else:
-                self._update_toggle_hold(now,side,sustain is True and hand == "CLOSED_FIST",lamps)
+                self._update_toggle_hold(now,side,sustain is True and hand in TOGGLE_HANDS,lamps)
                 return
         key = None
-        fists = [side for side in overhead if arms[side]["toggle_hand"] == "CLOSED_FIST"]
-        if fists:
+        toggle_arms = [side for side in overhead if arms[side]["toggle_hand"] in TOGGLE_HANDS]
+        if toggle_arms:
             # Only a second tracked arm in a global pose makes the gesture ambiguous.
-            if len(overhead) == 1 and not any(side != fists[0] for side in raised):
-                key = (fists[0],TOGGLE_ALL)
+            if len(overhead) == 1 and not any(side != toggle_arms[0] for side in raised):
+                key = (toggle_arms[0],TOGGLE_ALL)
         elif len(raised) == 1:
             key = (raised[0],ALL_LAMPS)
         if key is None:
