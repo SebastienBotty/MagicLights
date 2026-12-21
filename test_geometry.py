@@ -548,25 +548,26 @@ class ToggleAllTest(unittest.TestCase):
         self.g.update(t,toggle_with_other_arm(**kwargs),self.lamps)
 
     def toggle(self,start=0,**kwargs):
-        for i in range(10):
-            self.update(start+i*.1,**kwargs)
+        for elapsed in (0,.1,.2,.3,.4,.49):
+            self.update(start+elapsed,**kwargs)
         self.assertFalse(self.g.toggle_committed)
-        self.update(start+1.,**kwargs)
+        self.update(start+.5,**kwargs)
         self.assertTrue(self.g.toggle_committed)
 
     def test_pose_geometry(self):
         # Same head height, arm orientation and lateral wrist location irrelevant.
         self.assertTrue(overhead_arm((.1,-2),174,(0,-1),1.2,1.))
-        self.assertTrue(overhead_arm((2,-1.82),145,(0,-1),1.2,1.))
-        self.assertFalse(overhead_arm((2,-1.82),144,(0,-1),1.2,1.))
+        self.assertTrue(overhead_arm((2,-1.82),130,(0,-1),1.2,1.))
+        self.assertFalse(overhead_arm((2,-1.82),129,(0,-1),1.2,1.))
         self.assertFalse(overhead_arm((1,-1.8),90,(0,-1),1.2,1.))
         self.assertFalse(overhead_arm((2,0),180,(0,-1),1.2,1.))
         self.assertFalse(overhead_arm((0,2),180,(0,-1),1.2,1.))
-        self.assertTrue(overhead_arm((1,2,1),145,(0,1,0),1.2,1.))
+        self.assertTrue(overhead_arm((1,2,1),130,(0,1,0),1.2,1.))
         self.assertFalse(overhead_arm((0,.2,2),180,(0,1,0),1.2,1.))
         self.assertIsNone(overhead_arm((0,2),180,(0,-1),None,1.))
-        self.assertTrue(overhead_arm((2,-1.15),135,(0,-1),1.2,1.,relaxed=True))
-        self.assertFalse(overhead_arm((2,-1.15),145,(0,-1),1.2,1.))
+        self.assertTrue(overhead_arm((2,-1.15),120,(0,-1),1.2,1.,relaxed=True))
+        self.assertFalse(overhead_arm((2,-1.15),119,(0,-1),1.2,1.,relaxed=True))
+        self.assertFalse(overhead_arm((2,-1.15),130,(0,-1),1.2,1.))
         self.assertTrue(arm_rest((0,0),(0,1),(0,2),(0,-1)))
         self.assertFalse(arm_rest((0,0),(0,-1),(1,-1),(0,-1)))
         self.assertIsNone(arm_rest(None,(0,-1),(1,-1),(0,-1)))
@@ -583,8 +584,8 @@ class ToggleAllTest(unittest.TestCase):
                 transform=lambda p:rotate(rotate(p,"y",yaw),"x",pitch)
                 up=transform((0,1,0))
                 head=head_top_height(transform((0,0,0)),up,1.,[transform((.1,.5,0))])
-                self.assertTrue(overhead_arm(transform((1,1.2,.7)),145,up,head,1.))
-                self.assertFalse(overhead_arm(transform((1,.2,.7)),145,up,head,1.))
+                self.assertTrue(overhead_arm(transform((1,1.2,.7)),130,up,head,1.))
+                self.assertFalse(overhead_arm(transform((1,.2,.7)),130,up,head,1.))
 
     def test_mixed_group_off_and_previous_brightness_preserved(self):
         self.toggle()
@@ -597,7 +598,7 @@ class ToggleAllTest(unittest.TestCase):
         self.toggle(side="left")
         self.assertTrue(all(l.on for l in self.lamps.values()))
 
-    def test_no_repeat_and_no_dimming_on_descent(self):
+    def test_cooldown_does_not_repeat_or_dim_on_descent(self):
         self.toggle()
         for i in range(10):
             self.update(1+i*.15,hand="UNKNOWN" if i%2 else "CLOSED_FIST")
@@ -608,35 +609,28 @@ class ToggleAllTest(unittest.TestCase):
         self.assertTrue(self.g.toggle_committed)
         self.update(4.1,overhead=False,rest=True)
         self.update(4.35,overhead=False,rest=True)
+        self.assertTrue(self.g.blocked)
+        self.g.update(5.5,{},self.lamps)
         self.assertFalse(self.g.blocked)
-        self.toggle(start=5)
-        self.assertTrue(all(l.on for l in self.lamps.values()))
+        self.assertFalse(any(lamp.on for lamp in self.lamps.values()))
 
-    def test_same_arm_and_stable_rest_required(self):
+    def test_five_second_cooldown_requires_a_new_hold(self):
         self.toggle()
-        self.g.update(1.1,toggle_arm(overhead=False,rest=True,side="left"),self.lamps)
-        self.g.update(1.3,toggle_arm(overhead=False,rest=True,side="left"),self.lamps)
+        for i in range(50):
+            self.update(.5+i*.1)
+        self.update(5.49)
         self.assertTrue(self.g.blocked)
-        self.update(1.4,overhead=False,rest=True)
-        self.g.update(1.5,{},self.lamps)
-        self.update(1.8,overhead=False,rest=True)
-        self.assertTrue(self.g.blocked)
-        self.update(2.05,overhead=False,rest=True)
+        self.update(5.5)
         self.assertFalse(self.g.blocked)
-
-    def test_opening_same_hand_rearms_without_lowering(self):
-        self.toggle()
-        for t in (1.1,1.4):
-            self.g.update(t,toggle_arm(side="left",hand="NOT_FIST"),self.lamps)
-        self.assertTrue(self.g.blocked)
-        self.update(1.5,hand="NOT_FIST")
-        self.update(1.6,hand="UNKNOWN")
-        self.update(1.7,hand="NOT_FIST")
-        self.assertTrue(self.g.blocked)
-        self.update(2.0,hand="NOT_FIST")
-        self.assertFalse(self.g.blocked)
-        self.toggle(start=2.1)
+        self.assertFalse(any(lamp.on for lamp in self.lamps.values()))
+        self.toggle(start=5.6)
         self.assertTrue(all(lamp.on for lamp in self.lamps.values()))
+
+    def test_opening_hand_does_not_shorten_cooldown(self):
+        self.toggle()
+        self.update(.6,hand="NOT_FIST")
+        self.update(.9,hand="NOT_FIST")
+        self.assertTrue(self.g.blocked)
 
     def test_both_arms_ambiguous_and_empty_group(self):
         for i,state in enumerate(("OPEN_HAND","CLOSED_FIST","UNKNOWN","CLOSED_FIST")):
@@ -657,10 +651,9 @@ class ToggleAllTest(unittest.TestCase):
         self.assertTrue(self.g.toggle_paused)
         self.assertAlmostEqual(self.g.toggle_elapsed,.4)
         self.update(.6)
-        for t in (.7,.8,.9,1.,1.1):
-            self.update(t)
+        self.update(.69)
         self.assertFalse(self.g.toggle_committed)
-        self.update(1.2)
+        self.update(.7)
         self.assertTrue(self.g.toggle_committed)
 
     def test_gap_between_frames_resets(self):
@@ -669,14 +662,16 @@ class ToggleAllTest(unittest.TestCase):
         self.update(1)
         self.assertAlmostEqual(self.g.toggle_elapsed,0)
         self.assertFalse(self.g.toggle_committed)
-        for t in (1.2,1.4,1.6,1.8,2.0):
+        for t in (1.2,1.4):
             self.update(t)
+        self.assertFalse(self.g.toggle_committed)
+        self.update(1.5)
         self.assertTrue(self.g.toggle_committed)
 
     def test_open_hand_resets_hold(self):
-        for t in (0,.2,.4,.6,.8):
+        for t in (0,.2,.4):
             self.update(t)
-        self.update(.9,hand="OPEN_HAND")
+        self.update(.49,hand="OPEN_HAND")
         self.assertIsNone(self.g.candidate)
         self.assertFalse(self.g.toggle_committed)
         self.toggle(start=1.)
@@ -688,12 +683,12 @@ class ToggleAllTest(unittest.TestCase):
         self.assertFalse(self.g.toggle_committed)
 
     def test_other_arm_may_be_out_of_frame_during_hold(self):
-        for i in range(10):
+        for i in range(5):
             arms = toggle_with_other_arm() if i%2 else toggle_arm()
             self.g.update(i*.1,arms,self.lamps)
         self.assertEqual(self.g.candidate,("right",TOGGLE_ALL))
         self.assertFalse(self.g.toggle_committed)
-        self.g.update(1.,toggle_arm(),self.lamps)
+        self.g.update(.5,toggle_arm(),self.lamps)
         self.assertTrue(self.g.toggle_committed)
         self.assertFalse(any(lamp.on for lamp in self.lamps.values()))
 
@@ -706,7 +701,7 @@ class ToggleAllTest(unittest.TestCase):
 
     def test_relaxed_angle_allowed_after_strict_start(self):
         self.update(0)
-        for i in range(1,11):
+        for i in range(1,6):
             self.update(i*.1,overhead=False,sustain=True)
         self.assertTrue(self.g.toggle_committed)
 

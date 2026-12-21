@@ -5,7 +5,7 @@ from math import isfinite, hypot
 import urllib.request
 from pathlib import Path
 
-from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, arm_posture, overhead_arm, head_top_height, distance, elbow_angle, target_for,
+from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, DEFAULT_TOGGLE_HOLD, arm_posture, overhead_arm, head_top_height, distance, elbow_angle, target_for,
                       hand_state, toggle_hand_state, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
                       anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough)
 
@@ -279,7 +279,8 @@ def run(args):
                     cv2.circle(frame,p,18,color,3)
                     label(frame,f"{name} {'ON' if lamp.on else 'OFF'} {lamp.brightness}%",p[0]+20,p[1],color)
                 if gesture.toggle_committed:
-                    status = f"ALL {'ON' if gesture.toggle_result else 'OFF'} - lower arm or open fist to rearm"
+                    result = "ON" if gesture.toggle_result else "OFF"
+                    status = f"ALL {result} - ready in {gesture.rearm_at-now:.1f}s"
                 elif gesture.global_committed:
                     status = "ALL SAVED - rearming"
                 elif gesture.paused:
@@ -326,7 +327,7 @@ def main():
     parser.add_argument("--camera",type=int,default=0)
     parser.add_argument("--width",type=int,choices=[640,1280,1920],default=640)
     parser.add_argument("--hold",type=float,default=0.8)
-    parser.add_argument("--toggle-hold",type=float,default=1.,help="Verified seconds holding a closed fist overhead.")
+    parser.add_argument("--toggle-hold",type=float,default=DEFAULT_TOGGLE_HOLD,help="Verified seconds holding a closed fist overhead (default: %(default)s).")
     parser.add_argument("--toggle-grace",type=float,default=.35,help="Maximum tolerated uncertainty; paused time does not count.")
     parser.add_argument("--global-hold",type=float,default=0.5,help="Seconds to hold raised bent-arm pose.")
     parser.add_argument("--angle",type=float,default=150)
@@ -339,7 +340,7 @@ def main():
     parser.add_argument("--reverse-rotation",action="store_true")
     parser.add_argument("--download-model",action="store_true",help="Download the official model once, then exit.")
     args = parser.parse_args()
-    if not 8 <= args.min_hand_pixels <= 100 or not 0 < args.sensitivity <= 10 or not 1 <= args.toggle_hold <= 10 or not 0 < args.toggle_grace <= 1 or not 0 < args.global_hold <= 10 or args.hold <= 0 or not 0 < args.angle <= 180 or not 0 < args.tolerance < 90 or not 0 <= args.confidence <= 1:
+    if not 8 <= args.min_hand_pixels <= 100 or not 0 < args.sensitivity <= 10 or not .5 <= args.toggle_hold <= 10 or not 0 < args.toggle_grace <= 1 or not 0 < args.global_hold <= 10 or args.hold <= 0 or not 0 < args.angle <= 180 or not 0 < args.tolerance < 90 or not 0 <= args.confidence <= 1:
         parser.error("Invalid detection settings.")
     if args.download_model:
         download_model()

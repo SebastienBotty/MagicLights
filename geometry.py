@@ -4,6 +4,7 @@ from math import acos, atan2, degrees, hypot, isfinite
 
 ALL_LAMPS = "ALL"
 TOGGLE_ALL = "TOGGLE_ALL"
+DEFAULT_TOGGLE_HOLD = .5
 
 
 def distance(a, b):
@@ -186,7 +187,7 @@ def overhead_arm(wrist, angle, up, head_height, torso_length, relaxed=False):
         return None
     # A small height/angle hysteresis prevents tremor from cancelling an active hold.
     threshold = head_height-(.06*torso_length if relaxed else 0.)
-    return angle >= (135 if relaxed else 145) and _dot(wrist,vertical) >= threshold
+    return angle >= (120 if relaxed else 130) and _dot(wrist,vertical) >= threshold
 
 
 def arm_rest(shoulder, elbow, wrist, up):
@@ -361,7 +362,7 @@ def match_hands(wrists, hands):
 
 class Gesture:
     """Control one lamp by hand gestures, or all lamps by raised-arm posture."""
-    def __init__(self, hold=.8, release=.2, loss=.5, sensitivity=1., reverse=False, global_hold=.5, toggle_hold=1., toggle_grace=.35):
+    def __init__(self, hold=.8, release=.2, loss=.5, sensitivity=1., reverse=False, global_hold=.5, toggle_hold=DEFAULT_TOGGLE_HOLD, toggle_grace=.35):
         self.hold, self.release, self.loss = hold, release, loss
         self.sensitivity = sensitivity * (-1 if reverse else 1)
         self.global_hold = global_hold
@@ -386,15 +387,18 @@ class Gesture:
         self.blocked = False
         self.blocked_arm = None
         self.blocked_global = False
-        self.global_rearm_at = None
-        self.toggle_committed = False
+        self.rearm_at = None
         self.toggle_result = None
         self._reset_toggle_hold()
         self.paused = False
 
     @property
     def global_committed(self):
-        return self.global_rearm_at is not None
+        return self.rearm_at is not None and not self.toggle_committed
+
+    @property
+    def toggle_committed(self):
+        return self.toggle_result is not None
 
     @property
     def candidate_hold(self):
@@ -430,7 +434,7 @@ class Gesture:
             self.toggle_elapsed += max(0.,now-self.toggle_last_valid)
         self.toggle_last_valid = self.toggle_last_seen = now
         if self.toggle_elapsed + 1e-9 >= self.toggle_hold:
-            self._toggle_all(side,lamps)
+            self._toggle_all(now,side,lamps)
 
     def _release(self, now, kind):
         if self.release_kind != kind:
@@ -450,9 +454,9 @@ class Gesture:
         self.blocked = True
         self.blocked_arm = side
         self.blocked_global = True
-        self.global_rearm_at = now + 1.
+        self.rearm_at = now + 1.
 
-    def _toggle_all(self, side, lamps):
+    def _toggle_all(self, now, side, lamps):
         # A mixed group becomes all OFF; a fully off group becomes all ON.
         turn_on = not any(lamp.on for lamp in lamps.values())
         for lamp in lamps.values():
@@ -460,8 +464,8 @@ class Gesture:
         self.reset()
         self.blocked = True
         self.blocked_arm = side
-        self.toggle_committed = True
         self.toggle_result = turn_on
+        self.rearm_at = now + 5.
 
     def _pause(self, now):
         self.paused = True
@@ -478,19 +482,12 @@ class Gesture:
 
     def update(self, now, arms, lamps):
         if self.blocked:
-            if self.global_rearm_at is not None:
-                if now >= self.global_rearm_at:
+            if self.rearm_at is not None:
+                if now >= self.rearm_at:
                     self.reset()
                 return
-            # The on/off command and tracking-loss recovery still check the same arm.
+            # Tracking-loss recovery still checks the same arm.
             data = arms.get(self.blocked_arm)
-            if self.toggle_committed:
-                if data and (data.get("arm_rest") is True or global_hand_usable(data.get("toggle_hand"))):
-                    if self._release(now,"toggle_rearm"):
-                        self.reset()
-                else:
-                    self.release_kind = self.release_since = None
-                return
             if data:
                 hand = data.get("hand")
                 # Once global tracking is lost, only a confirmed exit from the arm pose rearms.

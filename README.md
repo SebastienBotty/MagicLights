@@ -21,7 +21,7 @@ La cible reste verrouillée pendant le réglage, même lorsque le bras ne pointe
 
 - **Luminosité globale** : lever un bras, avant-bras vers le haut et coude fléchi à environ 90°, sans fermer le poing. Maintenir la posture environ 0,5 seconde, puis tourner le poignet.
 - **Validation** : fermer le poing pour figer immédiatement les intensités. Après une seconde, un nouveau réglage peut démarrer en rouvrant la main et en maintenant la posture environ 0,5 seconde, même si le bras n'a pas été abaissé ou est sorti du champ.
-- **Allumage / extinction globale** : lever un seul bras avec un angle au coude d'au moins 145°, placer le poignet au-dessus de la tête et maintenir le poing fermé pendant au moins une seconde. Garder l'autre bras abaissé, même s'il est hors champ.
+- **Allumage / extinction globale** : lever un seul bras avec un angle au coude d'au moins 130°, placer le poignet au-dessus de la tête et maintenir le poing fermé pendant 0,5 seconde. Garder l'autre bras abaissé, même s'il est hors champ.
 
 Si au moins une lampe est allumée, la commande globale éteint toutes les lampes. Dans le cas contraire, elle les allume en conservant leurs niveaux de luminosité précédents.
 
@@ -34,9 +34,9 @@ Si au moins une lampe est allumée, la commande globale éteint toutes les lampe
 | Poing fermé | Valider le réglage |
 | Pointer avec l'index puis plier le coude | Allumer ou éteindre la lampe sélectionnée |
 | Bras fléchi à environ 90° + main non fermée + rotation du poignet | Régler la luminosité de toutes les lampes |
-| Bras levé à 145° minimum + poing fermé pendant 1 s | Allumer ou éteindre toutes les lampes |
+| Coude à 130° minimum + poing fermé au-dessus de la tête pendant 0,5 s | Allumer ou éteindre toutes les lampes |
 
-Après une commande globale d'allumage ou d'extinction, abaisser le bras actif ou ouvrir la main encore levée pour réarmer la détection. Aucun nombre précis de doigts levés n'est nécessaire pour le réglage global.
+Après une commande globale d'allumage ou d'extinction, la détection se réarme automatiquement après 5 secondes. Si le poing reste levé, un nouveau maintien de 0,5 seconde peut alors déclencher la commande suivante. Aucun nombre précis de doigts levés n'est nécessaire pour le réglage global.
 
 ## Détection et stabilité
 
