@@ -5,7 +5,8 @@ from math import isfinite, hypot
 import urllib.request
 from pathlib import Path
 
-from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, TOGGLE_HANDS, DEFAULT_TOGGLE_HOLD, arm_posture, arm_points_away_from_rest, camera_vertical,
+from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, TOGGLE_HANDS, DEFAULT_SELECTION_HOLD, DEFAULT_TOGGLE_HOLD,
+                      arm_posture, arm_points_away_from_rest, camera_vertical,
                       overhead_arm, head_top_height, pointing_height_ok, distance, elbow_angle, target_for, DEFAULT_POINTING_TOLERANCE,
                       hand_state, toggle_observation, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
                       anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough)
@@ -672,7 +673,8 @@ def main():
     optics.add_argument("--horizontal-fov",type=float,metavar="DEGREES",help="Initial horizontal field of view for --calibrate-points.")
     optics.add_argument("--intrinsics",type=Path,metavar="ROOM_JSON",help="Reuse the camera optics of a room file with --calibrate-points.")
     parser.add_argument("--width",type=int,choices=[640,1280,1920],default=640)
-    parser.add_argument("--hold",type=float,default=0.8)
+    parser.add_argument("--hold",type=float,default=DEFAULT_SELECTION_HOLD,
+                        help="Seconds to hold before selecting one lamp (default: %(default)s).")
     parser.add_argument("--toggle-hold",type=float,default=DEFAULT_TOGGLE_HOLD,help="Verified seconds holding a fist or shaka overhead (default: %(default)s).")
     parser.add_argument("--toggle-grace",type=float,default=.35,help="Maximum tolerated uncertainty; paused time does not count.")
     parser.add_argument("--global-hold",type=float,default=0.5,help="Seconds to hold raised bent-arm pose.")

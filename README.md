@@ -10,7 +10,7 @@ Le projet utilise la détection de la pose du corps et des mains en temps réel 
 
 ### Contrôle individuel
 
-- **Sélection d'une lampe** : pointer une lampe avec l'index ou la main ouverte pendant environ 0,8 seconde. La direction peut s'écarter de 18° de la lampe en 2D et en 3D (`--tolerance`).
+- **Sélection d'une lampe** : pointer une lampe avec l'index ou la main ouverte pendant 0,4 seconde (`--hold`). La direction peut s'écarter de 18° de la lampe en 2D et en 3D (`--tolerance`).
 - **Réglage de la luminosité** : ouvrir la main, puis tourner le poignet comme un bouton rotatif pour augmenter ou diminuer l'intensité.
 - **Validation** : fermer le poing pour figer la luminosité et terminer le réglage.
 - **Allumage / extinction** : sélectionner une lampe avec l'index, puis plier le coude avant d'ouvrir la main.

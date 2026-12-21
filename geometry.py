@@ -5,6 +5,7 @@ from math import acos, atan2, cos, degrees, hypot, isfinite, radians, sin
 ALL_LAMPS = "ALL"
 TOGGLE_ALL = "TOGGLE_ALL"
 TOGGLE_HANDS = ("CLOSED_FIST","SHAKA")
+DEFAULT_SELECTION_HOLD = .4
 DEFAULT_TOGGLE_HOLD = .5
 DEFAULT_POINTING_TOLERANCE = 18.0
 
@@ -410,7 +411,8 @@ def match_hands(wrists, hands):
 
 class Gesture:
     """Control one lamp by hand gestures, or all lamps by raised-arm posture."""
-    def __init__(self, hold=.8, release=.2, loss=.5, sensitivity=1., reverse=False, global_hold=.5, toggle_hold=DEFAULT_TOGGLE_HOLD, toggle_grace=.35):
+    def __init__(self, hold=DEFAULT_SELECTION_HOLD, release=.2, loss=.5, sensitivity=1., reverse=False,
+                 global_hold=.5, toggle_hold=DEFAULT_TOGGLE_HOLD, toggle_grace=.35):
         self.hold, self.release, self.loss = hold, release, loss
         self.sensitivity = sensitivity * (-1 if reverse else 1)
         self.global_hold = global_hold

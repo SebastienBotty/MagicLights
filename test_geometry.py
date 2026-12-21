@@ -241,11 +241,16 @@ class GestureTest(unittest.TestCase):
         self.update(2,angle=90)
         self.assertTrue(self.lamps["L1"].on)
 
-    def test_direct_open_selects(self):
-        self.update(0,hand="OPEN_HAND")
-        self.update(.9,hand="OPEN_HAND")
-        self.assertTrue(self.g.adjusting)
-        self.assertEqual(self.g.locked,"L1")
+    def test_individual_selection_hold_with_index_or_open_hand(self):
+        for hand in ("POINTING","OPEN_HAND"):
+            with self.subTest(hand=hand):
+                self.g.reset()
+                self.update(0,hand=hand)
+                self.update(.399,hand=hand)
+                self.assertIsNone(self.g.locked)
+                self.update(.4,hand=hand)
+                self.assertEqual(self.g.locked,"L1")
+                self.assertEqual(self.g.adjusting,hand == "OPEN_HAND")
 
     def test_pointing_does_not_dim(self):
         self.select()
