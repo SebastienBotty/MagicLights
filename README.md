@@ -102,7 +102,7 @@ La valeur par défaut est 0°. En vue plongeante, la sélection tient compte de 
 
 ### Pointage 3D dans la pièce
 
-Calibrer la webcam avec un damier plat de **10 × 7 cases**, soit 9 × 6 coins intérieurs. Utiliser la caméra et la résolution prévues pour le simulateur. Capturer au moins 12 vues avec **Espace**, en variant la distance, l'inclinaison du damier et sa position dans l'image. Appuyer sur **Entrée** pour enregistrer la calibration.
+Imprimer le [damier de calibration](calibration-board.svg) en A4 paysage et le placer devant la webcam. Le damier doit rester plat et entièrement visible, avec ses **10 × 7 cases** et sa marge blanche. Garder la caméra fixe en variant la distance, l'inclinaison du damier et sa position dans l'image. Capturer au moins 12 vues avec **Espace**, puis appuyer sur **Entrée** pour enregistrer. Utiliser la caméra et la résolution prévues pour le simulateur.
 
 ```powershell
 .\.venv\Scripts\python.exe main.py --camera 0 --width 1280 --calibrate-camera room.local.json

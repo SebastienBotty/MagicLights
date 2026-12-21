@@ -150,7 +150,7 @@ def calibrate_room(path, camera):
     grid = np.zeros((board[0]*board[1],3),dtype=np.float32)
     grid[:,:2] = np.mgrid[:board[0],:board[1]].T.reshape(-1,2)
     samples = []
-    feedback = "Move and tilt the checkerboard between captures"
+    feedback = "Place the printed 10 x 7 checkerboard in front of the webcam"
     try:
         while True:
             ok, frame = camera.read()

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">
+  <title>Damier de calibration Pointing Lights, 10 × 7 cases</title>
+  <defs>
+    <pattern id="squares" x="28.5" y="21" width="48" height="48" patternUnits="userSpaceOnUse" viewBox="0 0 48 48">
+      <path d="M0 0h24v24H0zM24 24h24v24H24z"/>
+    </pattern>
+  </defs>
+  <rect width="297" height="210" fill="#fff"/>
+  <rect x="28.5" y="21" width="240" height="168" fill="url(#squares)"/>
+</svg>

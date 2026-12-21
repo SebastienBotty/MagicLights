@@ -472,6 +472,7 @@ def main():
 
         if args.calibrate_camera.exists():
             parser.error("The room file already exists. Choose a new file to recalibrate.")
+        print("Print this checkerboard and place it in front of the webcam:",ROOT / "calibration-board.svg")
         camera = open_camera(cv2,args)
         try:
             if calibrate_room(args.calibrate_camera,camera):
