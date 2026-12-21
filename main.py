@@ -5,7 +5,7 @@ from math import isfinite, hypot
 import urllib.request
 from pathlib import Path
 
-from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, DEFAULT_TOGGLE_HOLD, arm_posture, camera_vertical,
+from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, DEFAULT_TOGGLE_HOLD, arm_posture, arm_points_away_from_rest, camera_vertical,
                       overhead_arm, head_top_height, pointing_height_ok, distance, elbow_angle, target_for,
                       hand_state, toggle_hand_state, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
                       anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough)
@@ -24,6 +24,7 @@ WINDOW = "Gesture Home - webcam prototype"
 EDGES = [(11,12),(11,13),(13,15),(12,14),(14,16),(11,23),(12,24),
          (23,24),(23,25),(25,27),(24,26),(26,28)]
 ARMS = {"left": (11,13,15), "right": (12,14,16)}
+POSE_ANCHORS = (0,2,5,7,8,11,12,13,14,15,16,23,24,25,26)
 
 
 def download_model():
@@ -40,10 +41,25 @@ def download_model():
         print("Model downloaded:", path)
 
 
+def open_camera(cv2, args):
+    camera = cv2.VideoCapture(args.camera)
+    if not camera.isOpened():
+        camera.release()
+        raise RuntimeError("Webcam inaccessible. Try --camera 1 and close Teams/Discord.")
+    camera.set(cv2.CAP_PROP_FRAME_WIDTH,args.width)
+    camera.set(cv2.CAP_PROP_FRAME_HEIGHT,{640:480,1280:720,1920:1080}[args.width])
+    return camera
+
+
 def run(args):
     import cv2
     import mediapipe as mp
 
+    room = None
+    if args.room:
+        from pointing3d import Room, spatial_target
+
+        room = Room.load(args.room)
     options = mp.tasks.vision.PoseLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=str(MODEL)),
         running_mode=mp.tasks.vision.RunningMode.VIDEO,
@@ -58,17 +74,17 @@ def run(args):
         num_hands=2, min_hand_detection_confidence=.6,
         min_hand_presence_confidence=.6, min_tracking_confidence=.6,
     )
-    cap = cv2.VideoCapture(args.camera)
-    if not cap.isOpened():
-        cap.release()
-        raise RuntimeError("Webcam inaccessible. Try --camera 1 and close Teams/Discord.")
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, {640:480,1280:720,1920:1080}[args.width])
     lamps, targets = {}, {}
     gesture = Gesture(hold=args.hold, sensitivity=args.sensitivity, reverse=args.reverse_rotation, global_hold=args.global_hold, toggle_hold=args.toggle_hold, toggle_grace=args.toggle_grace)
     frame_size = [0, 0]
     counter = 0
-    mirror = not args.no_mirror
+    pending_lamp, distance_text, room_error = None, "", ""
+    if room and room.targets:
+        for name,pixel in zip(room.targets,room.project(list(room.targets.values()))):
+            targets[name] = (pixel[0]/room.size[0],pixel[1]/room.size[1])
+            lamps[name] = Lamp()
+        counter = max(int(name[1:]) for name in targets)
+    mirror = not args.no_mirror and room is None
     camera_up = camera_vertical(args.camera_tilt)
     last_ts = -1
     had_body_frame = False
@@ -76,8 +92,12 @@ def run(args):
     last_time = time.monotonic()
 
     def mouse(event, x, y, flags, userdata):
-        nonlocal counter
+        nonlocal counter, pending_lamp, distance_text, room_error
         if event == cv2.EVENT_LBUTTONDOWN and frame_size[0] and 0 <= x < frame_size[0] and 0 <= y < frame_size[1]:
+            if room:
+                pending_lamp, distance_text, room_error = (x,y), "", ""
+                gesture.reset()
+                return
             gesture.reset()
             counter += 1
             name = f"L{counter}"
@@ -90,6 +110,13 @@ def run(args):
                 (x,y), (targets[n][0]*frame_size[0],targets[n][1]*frame_size[1])))
             p = targets[name]
             if distance((x,y),(p[0]*frame_size[0],p[1]*frame_size[1])) < 45:
+                if room:
+                    try:
+                        room.save({key: value for key,value in room.targets.items() if key != name})
+                        room_error = ""
+                    except (OSError,ValueError) as error:
+                        room_error = str(error)
+                        return
                 targets.pop(name)
                 lamps.pop(name)
 
@@ -99,6 +126,7 @@ def run(args):
         cv2.putText(frame, text, (int(x),int(y)), cv2.FONT_HERSHEY_SIMPLEX,
                     0.48, color, 1, cv2.LINE_AA)
 
+    cap = open_camera(cv2,args)
     try:
         cv2.namedWindow(WINDOW, cv2.WINDOW_AUTOSIZE)
         cv2.setMouseCallback(WINDOW, mouse)
@@ -112,6 +140,8 @@ def run(args):
                 if mirror:
                     frame = cv2.flip(frame, 1)
                 h,w = frame.shape[:2]
+                if room and (w,h) != room.size:
+                    raise ValueError(f"Room calibrated at {room.size[0]}x{room.size[1]}, camera delivered {w}x{h}. Use the same camera and resolution.")
                 frame_size[:] = [w,h]
                 now = time.monotonic()
                 dt = max(0.001, now-last_time)
@@ -132,6 +162,8 @@ def run(args):
                 body = None
                 pose_world = None
                 finite_world = set()
+                camera_pose = None
+                camera_arms = {}
                 up3d = camera_up
                 head3d, torso3d = None, None
                 if result.pose_landmarks:
@@ -153,6 +185,10 @@ def run(args):
                     if result.pose_world_landmarks:
                         pose_world = [(p.x,p.y,p.z) for p in result.pose_world_landmarks[0]]
                         finite_world = {i for i,p in enumerate(pose_world) if all(isfinite(x) for x in p)}
+                        if room and targets:
+                            anchors = [i for i in POSE_ANCHORS if i in finite_world and visible(i)]
+                            camera_pose = room.pose_transform([pose_world[i] for i in anchors],
+                                                              [(lm[i].x*w,lm[i].y*h) for i in anchors])
                         shoulders3d = [pose_world[i] for i in shoulders if i in finite_world]
                         hips3d = [pose_world[i] for i in hips if i in finite_world]
                         face3d = [pose_world[i] for i in face if i in finite_world]
@@ -229,9 +265,23 @@ def run(args):
                             toggle_pose = overhead_arm(*overhead_args) is True
                             toggle_sustain = overhead_arm(*overhead_args,relaxed=True)
                         name = target_for(elbow,wrist,points,args.tolerance) if eligible else None
+                        if room:
+                            name, eligible = None, False
+                            if world_arm is not None and camera_pose is not None:
+                                observed = [(lm[i].x*w,lm[i].y*h) for i in (s,e,r)]
+                                camera_arm = room.arm_in_camera(world_arm,observed,camera_pose)
+                                if camera_arm is not None:
+                                    camera_arms[side] = camera_arm
+                                    eligible = (angle >= args.angle
+                                                and arm_points_away_from_rest(world_arm[0],world_arm[2],up3d))
+                                    if eligible:
+                                        name = spatial_target(*camera_arm[1:],room.targets,args.tolerance)
                         arms[side] = dict(angle=angle,target=name,eligible=eligible,
                                           global_eligible=global_eligible,global_sustain=global_sustain,
                                           toggle_pose=toggle_pose,toggle_sustain=toggle_sustain,arm_rest=rest_pose)
+                        if side in camera_arms:
+                            camera_arm = camera_arms[side]
+                            arms[side].update(spatial=True,upper_arm=camera_arm[1]-camera_arm[0])
                         wrists[side] = (wrist,torso_scale)
                         color = ((255,200,80) if toggle_pose else (80,230,80) if name
                                  else (60,180,255) if eligible else (160,160,160))
@@ -240,7 +290,7 @@ def run(args):
                         cv2.line(frame,elbow,wrist,color,3)
                         label(frame,f"{side} {angle:.0f} deg" + (" ALL ON/OFF" if toggle_pose else ""),
                               wrist[0]+5,wrist[1]-8,color)
-                        if eligible and not toggle_pose:
+                        if room is None and eligible and not toggle_pose:
                             dx,dy = wrist[0]-elbow[0],wrist[1]-elbow[1]
                             length = max(1,distance(elbow,wrist))
                             end = (int(wrist[0]+dx/length*2*w),int(wrist[1]+dy/length*2*w))
@@ -256,11 +306,19 @@ def run(args):
                     if not hand_large_enough(p,args.min_hand_pixels):
                         label(frame,"HAND TOO SMALL",p[0][0]+5,p[0][1]+18)
                         continue
+                    local_hand = hand_state(hand_world[i])
+                    if side in camera_arms and local_hand == "POINTING":
+                        ray = room.index_ray(p,hand_world[i],camera_arms[side][2])
+                        if ray is not None:
+                            name = spatial_target(*ray,room.targets,args.tolerance)
+                            arms[side].update(target=name,eligible=name is not None)
+                            if name is not None and gesture.locked is None:
+                                arms[side]["global_eligible"] = False
                     # In global mode, only distinguish a fist from a usable non-fist.
                     global_arm = (gesture.locked == ALL_LAMPS and gesture.arm == side
                                   or gesture.locked is None and arms[side]["global_eligible"]
                                   or gesture.blocked_global and gesture.blocked_arm == side)
-                    state = global_hand_state(hand_world[i]) if global_arm else hand_state(hand_world[i])
+                    state = global_hand_state(hand_world[i]) if global_arm else local_hand
                     rotation = None
                     if (global_arm and global_hand_usable(state) and not gesture.blocked
                             or not global_arm and state == "OPEN_HAND"):
@@ -288,7 +346,8 @@ def run(args):
                         hand_label = ("ALL: fist closed" if toggle_hand == "CLOSED_FIST" else
                                       "ALL: hand not tracked" if toggle_hand is None else "ALL: non-closed")
                     label(frame,hand_label, p[0][0]+5,p[0][1]+18,color)
-                gesture.update(now,arms,lamps)
+                if pending_lamp is None:
+                    gesture.update(now,arms,lamps)
                 for name,p in points.items():
                     lamp = lamps[name]
                     locked = gesture.locked in (name,ALL_LAMPS)
@@ -325,16 +384,50 @@ def run(args):
                               else f"Selecting {gesture.candidate[1]}: {progress}%")
                 else:
                     status = "Point: lamp | Bent arm: dim all | Raised arm + hold fist: ON/OFF all"
+                if pending_lamp is not None:
+                    cv2.circle(frame,pending_lamp,10,(0,210,255),2,cv2.LINE_AA)
+                    status = f"Distance from camera (m): {distance_text}_ | Enter: save | Esc: cancel"
+                elif room and lamps and camera_pose is None and not (gesture.blocked or gesture.locked or gesture.candidate):
+                    status = "3D pointing: show more of the upper body"
+                if room_error:
+                    status = room_error
                 cv2.rectangle(frame,(0,0),(w,48),(22,22,22),-1)
                 label(frame,f"{fps:.1f} FPS | {status}",8,18)
                 label(frame,"Left click: lamp | Right click: remove | C: clear | Q: quit",8,39)
                 cv2.imshow(WINDOW,frame)
                 key = cv2.waitKey(1)&0xff
-                if key in (ord("q"),27):
+                if key == ord("q") or cv2.getWindowProperty(WINDOW,cv2.WND_PROP_VISIBLE) < 1:
                     break
-                if cv2.getWindowProperty(WINDOW,cv2.WND_PROP_VISIBLE) < 1:
+                if pending_lamp is not None:
+                    if key == 27:
+                        pending_lamp, distance_text, room_error = None, "", ""
+                    elif key in (10,13):
+                        try:
+                            point = room.place_target(pending_lamp,float(distance_text.replace(",",".")))
+                            name = f"L{counter+1}"
+                            room.save({**room.targets,name:point})
+                        except (OSError,ValueError) as error:
+                            room_error = str(error)
+                        else:
+                            counter += 1
+                            targets[name] = (pending_lamp[0]/w,pending_lamp[1]/h)
+                            lamps[name] = Lamp()
+                            pending_lamp, distance_text, room_error = None, "", ""
+                    elif key in (8,127):
+                        distance_text, room_error = distance_text[:-1], ""
+                    elif key in b"0123456789.," and len(distance_text) < 12:
+                        distance_text, room_error = distance_text+chr(key), ""
+                    continue
+                if key == 27:
                     break
                 if key == ord("c"):
+                    if room:
+                        try:
+                            room.save({})
+                            room_error = ""
+                        except (OSError,ValueError) as error:
+                            room_error = str(error)
+                            continue
                     targets.clear()
                     lamps.clear()
                     gesture.reset()
@@ -348,6 +441,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--camera",type=int,default=0)
     parser.add_argument("--camera-tilt",type=float,default=0.,help="Downward camera tilt in degrees from horizontal (0 to 90).")
+    room_options = parser.add_mutually_exclusive_group()
+    room_options.add_argument("--calibrate-camera",type=Path,metavar="ROOM_JSON",help="Capture a checkerboard calibration for a new room file.")
+    room_options.add_argument("--room",type=Path,metavar="ROOM_JSON",help="Use calibrated 3D pointing and persistent lamp positions.")
     parser.add_argument("--width",type=int,choices=[640,1280,1920],default=640)
     parser.add_argument("--hold",type=float,default=0.8)
     parser.add_argument("--toggle-hold",type=float,default=DEFAULT_TOGGLE_HOLD,help="Verified seconds holding a closed fist overhead (default: %(default)s).")
@@ -369,6 +465,19 @@ def main():
         parser.error("Invalid detection settings.")
     if args.download_model:
         download_model()
+        return
+    if args.calibrate_camera:
+        import cv2
+        from pointing3d import calibrate_room
+
+        if args.calibrate_camera.exists():
+            parser.error("The room file already exists. Choose a new file to recalibrate.")
+        camera = open_camera(cv2,args)
+        try:
+            if calibrate_room(args.calibrate_camera,camera):
+                print("Camera calibrated:",args.calibrate_camera)
+        finally:
+            camera.release()
         return
     if not MODEL.is_file() or not HAND_MODEL.is_file():
         parser.error("Model missing. First run: python main.py --download-model")

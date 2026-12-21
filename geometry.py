@@ -157,6 +157,11 @@ def pointing_height_ok(shoulder, wrist, hips, up, torso_length):
     return _dot(wrist,up) > minimum
 
 
+def arm_points_away_from_rest(shoulder, wrist, up):
+    direction = _unit(_sub(wrist,shoulder))
+    return direction is not None and _dot(direction,up) > -.8
+
+
 def raised_arm(shoulder, elbow, wrist, angle, up, relaxed=False):
     """Require a bent elbow and an upward forearm near/above shoulder level."""
     if shoulder is None or up is None or not isfinite(angle):
@@ -396,6 +401,8 @@ class Gesture:
         self.filtered = 0.
         self.previous = None
         self.open_since = None
+        self.pointing_angle = None
+        self.pose_pointing_axis = None
         self.release_since = None
         self.release_kind = None
         self.last_seen = None
@@ -519,6 +526,13 @@ class Gesture:
             if data is None:
                 self._pause(now)
                 return
+            if not global_mode and hand is None and not self.adjusting and self.pose_pointing_axis is not None:
+                upper_arm = data.get("upper_arm")
+                axis = _unit(upper_arm) if upper_arm is not None else None
+                # Arm-only selection accepts a bend while the upper arm stays aimed.
+                if (axis is not None and _dot(axis,self.pose_pointing_axis) >= .8
+                        and (not data["eligible"] or data["target"] == self.locked)):
+                    hand = "POINTING"
             if global_mode:
                 # Check the fist before using orientation or any remaining filter motion.
                 if hand == "CLOSED_FIST":
@@ -555,12 +569,15 @@ class Gesture:
                 return
             if not self.adjusting:
                 # Retain the old on/off command, only before dimming starts.
-                if data["angle"] < 125 and hand == "POINTING":
-                    self.open_since = None
-                    if self._release(now, "bend"):
-                        lamps[self.locked].on = not lamps[self.locked].on
-                        self.reset()
-                    return
+                if hand == "POINTING":
+                    angle = data["angle"]
+                    self.pointing_angle = angle if self.pointing_angle is None else max(angle,self.pointing_angle)
+                    if angle < 125 and self.pointing_angle-angle >= 15:
+                        self.open_since = None
+                        if self._release(now, "bend"):
+                            lamps[self.locked].on = not lamps[self.locked].on
+                            self.reset()
+                        return
                 self.release_kind = self.release_since = None
                 if hand == "OPEN_HAND" and rotation_valid(rotation):
                     if self.open_since is None:
@@ -617,9 +634,9 @@ class Gesture:
                 return
         raised = [side for side,data in arms.items()
                   if lamps and data.get("global_eligible",False)]
+        key = None
         if overhead:
             # A visible raised opposite arm vetoes the hold; it may be out of frame.
-            key = None
             if len(overhead) == 1:
                 side = overhead[0]
                 other = "left" if side == "right" else "right"
@@ -631,10 +648,12 @@ class Gesture:
             key = ((raised[0],ALL_LAMPS) if len(raised) == 1
                    and global_hand_usable(arms[raised[0]].get("hand"))
                    and rotation_valid(arms[raised[0]].get("rotation")) else None)
-        else:
+        if key is None:
             viable = [(side,data["target"]) for side,data in arms.items()
                       if data["eligible"] and data["target"] in lamps
-                      and data.get("hand") in ("POINTING","OPEN_HAND")]
+                      and (data.get("spatial") or not (overhead or raised))
+                      and (data.get("hand") in ("POINTING","OPEN_HAND")
+                           or data.get("spatial") and data.get("hand") is None)]
             key = viable[0] if len(viable) == 1 else None
         if key != self.candidate:
             self._reset_toggle_hold()
@@ -647,6 +666,10 @@ class Gesture:
             self.arm, self.locked = key
             self.last_seen = now
             data = arms[self.arm]
+            if self.locked != ALL_LAMPS:
+                self.pointing_angle = data["angle"]
+                if data.get("hand") is None:
+                    self.pose_pointing_axis = _unit(data["upper_arm"])
             rotation = data.get("rotation")
             if (self.locked == ALL_LAMPS or data.get("hand") == "OPEN_HAND") and rotation_valid(rotation):
                 self._begin(data, lamps)

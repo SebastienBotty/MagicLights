@@ -100,6 +100,26 @@ Si la caméra est installée en hauteur, renseigner son angle vers le bas par ra
 
 La valeur par défaut est 0°. En vue plongeante, la sélection tient compte de la hauteur réelle du bras, le variateur global vérifie la direction de l'avant-bras en 3D et l'allumage global compare la hauteur du poignet à celle de la tête. Les lampes virtuelles restent placées dans l'image. Le suivi 3D doit rester disponible pour reconnaître ces gestes.
 
+### Pointage 3D dans la pièce
+
+Calibrer la webcam avec un damier plat de **10 × 7 cases**, soit 9 × 6 coins intérieurs. Utiliser la caméra et la résolution prévues pour le simulateur. Capturer au moins 12 vues avec **Espace**, en variant la distance, l'inclinaison du damier et sa position dans l'image. Appuyer sur **Entrée** pour enregistrer la calibration.
+
+```powershell
+.\.venv\Scripts\python.exe main.py --camera 0 --width 1280 --calibrate-camera room.local.json
+```
+
+Ouvrir cette calibration avec la même webcam et la même résolution. Adapter `35` à l'inclinaison réelle du montage.
+
+```powershell
+.\.venv\Scripts\python.exe main.py --camera 0 --width 1280 --camera-tilt 35 --room room.local.json
+```
+
+1. Cliquer sur l'emplacement d'une lampe. Saisir dans la fenêtre la distance mesurée **entre l'objectif et la lampe**, en mètres, puis appuyer sur **Entrée**. Les positions des lampes sont sauvegardées dans le fichier de la pièce.
+2. Pointer une lampe et maintenir la visée jusqu'au verrouillage. Le simulateur utilise l'index quand il est lisible et l'avant-bras quand la main est trop petite dans l'image. Plier ensuite le coude en gardant le haut du bras orienté pour allumer ou éteindre la lampe sélectionnée. L'ouverture de la main et la rotation du poignet nécessitent un suivi de la main.
+3. Vérifier la sélection depuis les coins de la pièce, le fond et le canapé. Les lampes restent dans le repère de la caméra fixe, tandis que le poignet est replacé en 3D à chaque image. Un bras masqué ou deux cibles difficiles à départager peuvent empêcher la sélection.
+
+Le mode calibré affiche l'image sans miroir. Si la caméra est déplacée, il faut replacer les lampes. Si la résolution, l'objectif ou le zoom change, il faut aussi recalibrer.
+
 La liste complète des paramètres est accessible avec :
 
 ```powershell
@@ -112,7 +132,9 @@ La liste complète des paramètres est accessible avec :
 .
 ├── main.py           # Capture vidéo, suivi et simulateur
 ├── geometry.py       # Calculs géométriques et logique des gestes
+├── pointing3d.py     # Calibration, repère caméra et ciblage 3D
 ├── test_geometry.py  # Tests unitaires
+├── test_pointing3d.py # Tests du pointage calibré
 ├── requirements.txt  # Dépendances Python
 └── README.md
 ```
@@ -127,10 +149,10 @@ Les tests unitaires couvrent notamment les calculs géométriques, les rotations
 
 ## Limites actuelles
 
-- Le ciblage des lampes repose encore sur leur position dans l'image 2D.
+- Le mode sans calibration cible les lampes dans l'image 2D.
 - La rotation 3D est estimée à partir d'une seule caméra. Les occlusions, un éclairage insuffisant ou une main trop éloignée peuvent perturber la détection.
 - Les seuils de reconnaissance et les performances doivent encore être validés en conditions réelles.
-- Les lampes virtuelles ne sont pas sauvegardées entre les sessions.
+- Le mode calibré sauvegarde les positions des lampes. Les niveaux de luminosité et les états allumé ou éteint repartent des valeurs initiales au démarrage.
 - L'intégration avec des ampoules physiques et la compatibilité avec un Raspberry Pi restent à valider.
 
 ## Perspectives

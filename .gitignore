@@ -52,3 +52,6 @@ tmp/
 # Downloaded MediaPipe models
 /hand_landmarker.task
 /pose_landmarker_lite.task
+
+# Local room calibration
+/room.local.json
