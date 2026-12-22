@@ -614,14 +614,17 @@ def run(args):
                 elif gesture.paused:
                     status = f"PAUSED {gesture.locked} - show {'hand' if gesture.two_finger_lock else 'hand and arm'}"
                 elif gesture.two_finger_lock:
-                    status = f"LOCK {gesture.locked} | thumb: {gesture.thumb_status} | swing wrist: dim"
+                    status = f"LOCK {gesture.locked} | thumb: {gesture.thumb_status}"
+                    status += " | swing wrist: dim" if lamps[gesture.locked].on else " | lamp off"
                 elif gesture.adjusting:
                     if gesture.locked == ALL_LAMPS:
-                        levels = [lamps[n].brightness for n in gesture.initial if n in lamps]
-                        level = f"{min(levels)}-{max(levels)}%" if levels else "--"
-                        status = f"ROTATE ALL | {len(levels)} lamps | {level} | close fist to save"
-                    else:
+                        levels = [lamps[n].brightness for n in gesture.initial if n in lamps and lamps[n].on]
+                        status = (f"ROTATE ALL | {len(levels)} lit | {min(levels)}-{max(levels)}% | close fist to save"
+                                  if levels else "ALL OFF | close fist to exit")
+                    elif lamps[gesture.locked].on:
                         status = f"ROTATE {gesture.locked} | {lamps[gesture.locked].brightness}% | close fist to stop"
+                    else:
+                        status = f"{gesture.locked} OFF | close fist to exit"
                 elif gesture.locked:
                     status = f"LOCK {gesture.locked} - open hand to dim / bend to toggle"
                 elif gesture.blocked:

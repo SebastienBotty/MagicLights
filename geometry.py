@@ -666,7 +666,7 @@ class Gesture:
 
         self.thumb_status = ("lift to arm" if not self.thumb_armed else "pressing" if pressed else "ready")
         yaw = data["yaw"]
-        if yaw is None or (pressed and self.thumb_armed):
+        if not lamp.on or yaw is None or (pressed and self.thumb_armed):
             self.previous = None
             return
         if self.previous is None or abs(angle_delta(yaw,self.previous)) > 65:
@@ -786,14 +786,9 @@ class Gesture:
             shift = max(0, abs(delta)-5) * (1 if delta >= 0 else -1)
             for name, initial in self.initial.items():
                 lamp = lamps.get(name)
-                if lamp is None:
+                if lamp is None or not lamp.on:
                     continue
-                value = max(1, min(100, round(initial + shift)))
-                if value != lamp.brightness:
-                    lamp.brightness = value
-                    lamp.on = True
-                elif global_mode and abs(shift) >= .5:
-                    lamp.on = True  # global adjustment includes already saturated lamps
+                lamp.brightness = max(1, min(100, round(initial + shift)))
             return
         overhead = [side for side,data in arms.items()
                     if lamps and data.get("toggle_pose") and data.get("toggle_hand") in

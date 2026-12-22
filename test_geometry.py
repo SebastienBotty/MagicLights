@@ -358,6 +358,7 @@ class TwoFingerGestureTest(unittest.TestCase):
         self.assertTrue(self.lamps["L1"].on)
 
     def test_swing_dims_locked_lamp_and_tracking_loss_disarms_thumb(self):
+        self.lamps["L1"].on = True
         self.lock()
         start = self.lamps["L1"].brightness
         self.update(.45,yaw=3)
@@ -366,13 +367,25 @@ class TwoFingerGestureTest(unittest.TestCase):
         self.update(.55,yaw=30,target=None)
         self.assertGreater(self.lamps["L1"].brightness,start)
         self.assertEqual(self.lamps["L2"].brightness,start)
-        self.assertFalse(self.lamps["L1"].on)
+        self.assertTrue(self.lamps["L1"].on)
         self.update(.6,"UNSEEN")
         self.update(.65,"DOWN")
         self.update(.9,"DOWN")
-        self.assertFalse(self.lamps["L1"].on)
+        self.assertTrue(self.lamps["L1"].on)
         self.update(1.5,None)
         self.assertIsNone(self.g.locked)
+
+    def test_swing_has_no_effect_until_thumb_switches_lamp_on(self):
+        self.lock()
+        self.update(.45,yaw=40)
+        self.update(.5,yaw=40)
+        self.assertEqual(self.lamps["L1"],Lamp())
+        self.update(.55,"DOWN",yaw=40)
+        self.update(.66,"DOWN",yaw=40)
+        self.assertEqual(self.lamps["L1"],Lamp(on=True))
+        self.update(.71,yaw=65)
+        self.update(.76,yaw=65)
+        self.assertGreater(self.lamps["L1"].brightness,50)
 
     def test_two_pointing_hands_do_not_lock(self):
         hands = {f"fingers:{side}":dict(target="L1",thumb="UP",yaw=0) for side in ("Left","Right")}
@@ -425,6 +438,7 @@ class GestureTest(unittest.TestCase):
         self.assertEqual(self.lamps["L1"].brightness,50)
 
     def test_dimming_and_lock(self):
+        self.lamps["L1"].on = True
         self.open()
         for i in range(10):
             self.update(1.3+i*.05,target="L2",rotation=40,hand="OPEN_HAND",angle=90)
@@ -440,10 +454,18 @@ class GestureTest(unittest.TestCase):
         self.assertTrue(self.lamps["L1"].on)
 
     def test_decrease(self):
+        self.lamps["L1"].on = True
         self.open()
         for i in range(12):
             self.update(1.3+i*.05,rotation=-40,hand="OPEN_HAND")
         self.assertLess(self.lamps["L1"].brightness,25)
+
+    def test_solo_adjustment_does_not_change_or_switch_on_an_off_lamp(self):
+        self.open()
+        for i in range(10):
+            self.update(1.3+i*.05,rotation=40,hand="OPEN_HAND")
+        self.assertEqual(self.lamps["L1"].brightness,50)
+        self.assertFalse(self.lamps["L1"].on)
 
     def test_jitter_and_open_close_without_turn(self):
         self.open()
@@ -478,6 +500,7 @@ class GestureTest(unittest.TestCase):
 
     def test_reverse(self):
         self.g=Gesture(reverse=True)
+        self.lamps["L1"].on = True
         self.open()
         for i in range(12):
             self.update(1.3+i*.05,rotation=40,hand="OPEN_HAND")
@@ -485,6 +508,7 @@ class GestureTest(unittest.TestCase):
 
 
     def test_anatomical_dimming_with_body_turn(self):
+        self.lamps["L1"].on = True
         self.update(0,hand="OPEN_HAND",rotation=anatomical())
         self.update(.9,hand="OPEN_HAND",rotation=anatomical())
         self.assertTrue(self.g.adjusting)
@@ -574,21 +598,29 @@ class GlobalGestureTest(unittest.TestCase):
                 angle = elbow_angle_3d(*world)
                 self.assertEqual(arm_posture(projection, angle, world), (True, True, False))
 
-    def test_global_increases_both_preserving_initial_difference(self):
+    def test_global_increases_only_the_lit_lamp_in_a_mixed_group(self):
         self.start()
         self.assertFalse(self.lamps["L2"].on)
         for i in range(12):
             self.update(.6+i*.05,rotation=25)
         self.assertGreater(self.lamps["L1"].brightness,40)
-        self.assertEqual(self.lamps["L2"].brightness-self.lamps["L1"].brightness,35)
-        self.assertTrue(all(lamp.on for lamp in self.lamps.values()))
+        self.assertEqual(self.lamps["L2"].brightness,60)
+        self.assertFalse(self.lamps["L2"].on)
 
     def test_global_decrease_and_clamp(self):
+        self.lamps["L2"].on = True
         self.start()
         for i in range(12):
             self.update(.6+i*.05,rotation=-40)
         self.assertEqual(self.lamps["L1"].brightness,1)
         self.assertLess(self.lamps["L2"].brightness,35)
+
+    def test_global_adjustment_leaves_an_all_off_group_unchanged(self):
+        self.lamps["L1"].on = False
+        self.start()
+        for i in range(10):
+            self.update(.6+i*.05,rotation=35)
+        self.assertEqual(list(self.lamps.values()),[Lamp(brightness=25),Lamp(brightness=60)])
 
     def test_no_activation_with_wrong_pose(self):
         self.update(0,eligible=False)
@@ -725,6 +757,7 @@ class GlobalGestureTest(unittest.TestCase):
         self.assertEqual(self.g.locked,ALL_LAMPS)
 
     def test_global_anatomical_roll(self):
+        self.lamps["L2"].on = True
         self.update(0,rotation=anatomical())
         self.update(.6,rotation=anatomical())
         for i in range(8):

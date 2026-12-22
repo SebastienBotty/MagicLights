@@ -16,6 +16,7 @@ Le projet utilise la détection de la pose du corps et des mains en temps réel 
 - **Allumage / extinction** : sélectionner une lampe avec l'index, puis plier le coude avant d'ouvrir la main.
 
 La cible reste verrouillée pendant le réglage, même lorsque le bras ne pointe plus vers la lampe.
+Le réglage de la luminosité s'applique uniquement aux lampes allumées, en solo comme en réglage global. Les lampes éteintes conservent leur niveau précédent.
 
 ### Pointage à deux doigts
 
@@ -41,7 +42,7 @@ Si au moins une lampe est allumée, la commande globale éteint toutes les lampe
 | Main ouverte + rotation du poignet | Régler la luminosité de la lampe sélectionnée |
 | Poing fermé | Valider le réglage |
 | Pointer avec l'index puis plier le coude | Allumer ou éteindre la lampe sélectionnée |
-| Bras fléchi à environ 90° + main non fermée + rotation du poignet | Régler la luminosité de toutes les lampes |
+| Bras fléchi à environ 90° + main non fermée + rotation du poignet | Régler la luminosité des lampes allumées |
 | Coude à 130° minimum + poing fermé ou shaka au-dessus de la tête pendant 0,5 s | Allumer ou éteindre toutes les lampes |
 
 Après une commande globale d'allumage ou d'extinction, la détection se réarme automatiquement après 5 secondes. Si le geste reste visible au-dessus de la tête, un nouveau maintien de 0,5 seconde peut alors déclencher la commande suivante. Aucun nombre précis de doigts levés n'est nécessaire pour le réglage global.
