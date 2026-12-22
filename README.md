@@ -6,25 +6,15 @@ Le [simulateur 2D](#installation) place les lampes dans l'image. Le [mode calibr
 
 ## Fonctionnalités
 
-### Contrôle individuel
+### Contrôle individuel à deux doigts
 
-- **Sélection d'une lampe** : maintenir le pointage pendant **0,4 s** avec l'index, la main ouverte ou le geste à deux doigts (`--hold`). La tolérance de visée vaut **18°** en 2D et en 3D (`--tolerance`). Si deux lampes sont dans la zone, la plus proche de la direction pointée doit avoir au moins **4°** d'avance.
-- **Réglage de la luminosité** : ouvrir la main, puis tourner le poignet comme un bouton rotatif pour augmenter ou diminuer l'intensité.
-- **Validation** : fermer le poing pour figer la luminosité et terminer le réglage.
-- **Allumage / extinction** : sélectionner une lampe avec l'index et plier le coude en gardant la pose de pointage. Le geste à deux doigts utilise le pouce pour basculer la lampe.
-
-La cible reste verrouillée pendant le réglage, même lorsque le bras ne pointe plus vers la lampe.
-Le réglage de la luminosité s'applique uniquement aux lampes allumées, en solo comme en réglage global. Les lampes éteintes conservent leur niveau précédent.
-
-### Pointage à deux doigts
-
-- **Sélection** : pointer avec l'index et le majeur tendus et les deux autres doigts repliés. Tenir 0,4 s pour verrouiller la lampe, même avec le coude plié.
+- **Sélection** : pointer avec l'index et le majeur tendus, l'annulaire et l'auriculaire repliés. Tenir **0,4 s** pour verrouiller la lampe, même avec le coude plié (`--hold`). La tolérance de visée vaut **18°** en 2D et en 3D (`--tolerance`). Si plusieurs lampes sont dans la zone, la plus proche de la direction pointée doit avoir au moins **4°** d'avance sur la suivante.
 - **Allumage / extinction** : lever le pouce pour armer la commande une première fois, puis le rabattre vers la paume en gardant les deux doigts tendus. La pression doit rester visible environ **0,1 s**. Après chaque bascule, la commande se réarme automatiquement au bout de **0,5 s**. Un pouce maintenu rabattu peut déclencher une nouvelle bascule après ce délai et la validation de la pression.
-- **Luminosité** : orienter le poignet vers la gauche ou la droite. La cible reste verrouillée pendant le mouvement. Relâcher le geste pour libérer la cible.
+- **Luminosité** : orienter le poignet vers la gauche ou la droite. Seule une lampe allumée peut varier. La cible reste verrouillée pendant le mouvement. Relâcher le geste libère la cible et conserve le niveau atteint.
 
 En mode calibré, le rayon des doigts est calculé en 3D et peut être placé à partir de la main si le bras est masqué. Sans calibration, le simulateur compare les directions à l'écran. La forme du geste peut être reconnue à l'écran si les deux doigts tendus y sont nets et que leurs angles 3D sont incertains. La détection du pouce est relancée sur un recadrage de la main. Le pouce doit rester suffisamment visible, surtout à distance.
 
-`TWO FINGERS | L1` indique que le geste est reconnu et vise L1. `thumb: ready` indique que le pouce est armé, `thumb: ready in …` affiche le délai de réarmement et `thumb: not seen` signale un pouce mal suivi. Un squelette assorti de `UNKNOWN` indique que la main est suivie mais que la forme du geste reste incertaine.
+Le message `TWO FINGERS` affiche le nom de la lampe visée. `thumb: ready` indique que le pouce est armé, `thumb: ready in …` affiche le délai de réarmement et `thumb: not seen` signale un pouce mal suivi.
 
 ### Contrôle de toutes les lampes
 
@@ -38,13 +28,11 @@ Si au moins une lampe est allumée, la commande globale éteint toutes les lampe
 
 | Geste | Action |
 | --- | --- |
-| Pointer avec l'index, la main ouverte ou deux doigts pendant 0,4 s | Sélectionner une lampe |
-| Main ouverte + rotation du poignet | Régler la luminosité de la lampe sélectionnée |
-| Poing fermé | Valider le réglage |
-| Pointer avec l'index puis plier le coude | Allumer ou éteindre la lampe sélectionnée |
+| Pointer avec l'index et le majeur pendant 0,4 s | Sélectionner une lampe |
 | Garder les deux doigts pointés et rabattre le pouce | Allumer ou éteindre la lampe sélectionnée, avec réarmement après 0,5 s |
 | Garder les deux doigts pointés et orienter le poignet sur le côté | Régler la luminosité de la lampe sélectionnée |
 | Bras fléchi à environ 90° + main non fermée + rotation du poignet | Régler la luminosité des lampes allumées |
+| Poing fermé pendant le réglage ALL | Valider la luminosité globale |
 | Coude à 130° minimum + poing fermé ou shaka au-dessus de la tête pendant 0,5 s | Allumer ou éteindre toutes les lampes |
 
 Après une commande globale d'allumage ou d'extinction, la détection se réarme automatiquement après 5 secondes. Si le geste reste visible au-dessus de la tête, un nouveau maintien de 0,5 seconde peut alors déclencher la commande suivante. Aucun nombre précis de doigts levés n'est nécessaire pour le réglage global.
@@ -113,7 +101,7 @@ Si la caméra est installée en hauteur, renseigner son angle vers le bas par ra
 .\.venv\Scripts\python.exe main.py --camera-tilt 35
 ```
 
-La valeur par défaut est 0°. En vue plongeante, la sélection tient compte de la hauteur réelle du bras, le variateur global vérifie la direction de l'avant-bras en 3D et l'allumage global compare la hauteur du poignet à celle de la tête. Les lampes virtuelles restent placées dans l'image. Le suivi 3D doit rester disponible pour reconnaître ces gestes.
+La valeur par défaut est 0°. En vue plongeante, le variateur global vérifie la direction de l'avant-bras en 3D et l'allumage global compare la hauteur du poignet à celle de la tête. Le réglage individuel à deux doigts utilise cette inclinaison pour interpréter le mouvement latéral du poignet. Sans fichier de pièce, les lampes virtuelles restent placées dans l'image.
 
 ### Pointage 3D dans la pièce
 
@@ -169,7 +157,7 @@ Ouvrir le fichier obtenu avec la même webcam et la même résolution. Remplacer
 ```
 
 1. Avec une calibration au damier ou une estimation de profondeur, cliquer sur l'emplacement d'une lampe et saisir la distance mesurée **entre l'objectif et la lampe**, en mètres. Si la profondeur a été vérifiée, **Entrée** accepte la suggestion affichée. Les positions des lampes sont sauvegardées dans le fichier de la pièce.
-2. Pointer une lampe pendant 0,4 s. Avec le geste à deux doigts, le rayon suit l'index et le majeur. En pointage classique, il suit l'index quand il est lisible et peut s'appuyer sur l'avant-bras quand la main est trop petite. Utiliser ensuite le pouce ou le pli du coude selon le geste choisi.
+2. Pointer une lampe avec l'index et le majeur pendant 0,4 s. Une fois la lampe verrouillée, rabattre le pouce pour la basculer ou orienter le poignet sur le côté pour régler l'intensité si elle est allumée.
 3. Vérifier la sélection depuis les emplacements habituels. Les lampes restent dans le repère de la caméra fixe. Le simulateur peut estimer la position depuis la main si le bras est masqué et que la main reste assez visible. La sélection attend une visée claire quand deux lampes sont proches dans la même direction.
 
 Le mode calibré affiche l'image sans miroir. Si la caméra est déplacée, il faut replacer les lampes. Si la résolution, l'objectif ou le zoom change, il faut aussi recalibrer.

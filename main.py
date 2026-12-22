@@ -6,9 +6,9 @@ import urllib.request
 from pathlib import Path
 
 from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, TOGGLE_HANDS, DEFAULT_SELECTION_HOLD, DEFAULT_TOGGLE_HOLD,
-                      arm_posture, arm_points_away_from_rest, camera_vertical,
-                      overhead_arm, head_top_height, pointing_height_ok, distance, elbow_angle, target_for, DEFAULT_POINTING_TOLERANCE,
-                      hand_state, toggle_observation, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
+                      arm_posture, camera_vertical,
+                      overhead_arm, head_top_height, distance, elbow_angle, target_for, DEFAULT_POINTING_TOLERANCE,
+                      toggle_observation, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
                       anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough,
                       two_finger_thumb, measure_thumb, palm_yaw)
 
@@ -338,7 +338,7 @@ def run(args):
                     shoulders = [i for i in (11,12) if visible(i,torso_conf)]
                     hips = [i for i in (23,24) if visible(i,torso_conf)]
                     face = [i for i in range(1,9) if visible(i,torso_conf)]
-                    hips3d, face3d = [], []
+                    face3d = []
                     if result.pose_world_landmarks:
                         pose_world = [(p.x,p.y,p.z) for p in result.pose_world_landmarks[0]]
                         finite_world = {i for i,p in enumerate(pose_world) if all(isfinite(x) for x in p)}
@@ -347,7 +347,6 @@ def run(args):
                             camera_pose = room.pose_transform([pose_world[i] for i in anchors],
                                                               [(lm[i].x*w,lm[i].y*h) for i in anchors])
                         shoulders3d = [pose_world[i] for i in shoulders if i in finite_world]
-                        hips3d = [pose_world[i] for i in hips if i in finite_world]
                         face3d = [pose_world[i] for i in face if i in finite_world]
                         up_vectors = [tuple(a-b for a,b in zip(pose_world[s],pose_world[hip]))
                                       for s,hip in ((11,23),(12,24))
@@ -407,7 +406,6 @@ def run(args):
                         # Pixel heights are only a fallback for a level camera.
                         if (args.camera_tilt or manual) and world_arm is None:
                             continue
-                        eligible = False
                         global_eligible, global_sustain = False, None
                         toggle_pose, toggle_sustain = False, None
                         if shoulder is not None:
@@ -418,50 +416,29 @@ def run(args):
                                 # shortcut: use upper-arm proportions until torso calibration is available.
                                 scale = torso3d or 1.6*hypot(*(a-b for a,b in zip(s3,e3)))
                                 head = head3d if head3d is not None else head_top_height(s3,global_up,scale,face3d)
-                                height_ok = pointing_height_ok(s3,r3,hips3d,up3d,scale)
                                 overhead_args = (r3,angle,global_up,head,scale)
                             else:
-                                height_ok = pointing_height_ok(shoulder,wrist,[px(i) for i in hips],(0.,-1.),torso_scale)
                                 overhead_args = (wrist,angle,(0.,-1.),head2d,torso_scale)
-                            eligible = not recovered_arms and height_ok and angle >= args.angle and forearm_span >= 15
                             toggle_pose = overhead_arm(*overhead_args) is True
                             toggle_sustain = overhead_arm(*overhead_args,relaxed=True)
-                        name = target_for(elbow,wrist,points,args.tolerance) if eligible else None
-                        if room:
-                            name, eligible = None, False
-                            if world_arm is not None and camera_pose is not None:
-                                observed = [(lm[i].x*w,lm[i].y*h) for i in (s,e,r)]
-                                camera_arm = room.arm_in_camera(world_arm,observed,camera_pose)
-                                if camera_arm is not None:
-                                    camera_arms[side] = camera_arm
-                                    eligible = (angle >= args.angle
-                                                and arm_points_away_from_rest(world_arm[0],world_arm[2],up3d))
-                                    if eligible:
-                                        name = spatial_target(*camera_arm[1:],spatial_lamps,args.tolerance)
-                        arms[side] = dict(angle=angle,target=name,eligible=eligible,
-                                          global_eligible=global_eligible,global_sustain=global_sustain,
+                        if room and world_arm is not None and camera_pose is not None:
+                            observed = [(lm[i].x*w,lm[i].y*h) for i in (s,e,r)]
+                            camera_arm = room.arm_in_camera(world_arm,observed,camera_pose)
+                            if camera_arm is not None:
+                                camera_arms[side] = camera_arm
+                        arms[side] = dict(global_eligible=global_eligible,global_sustain=global_sustain,
                                           toggle_pose=toggle_pose,toggle_sustain=toggle_sustain,
                                           forearm_span=forearm_span)
-                        if side in camera_arms:
-                            camera_arm = camera_arms[side]
-                            arms[side].update(spatial=True,upper_arm=camera_arm[1]-camera_arm[0])
                         wrists[side] = (wrist,torso_scale)
-                        color = ((255,200,80) if toggle_pose else (80,230,80) if name
-                                 else (60,180,255) if eligible else (160,160,160))
+                        color = (255,200,80) if toggle_pose else (160,160,160)
                         if shoulder:
                             cv2.line(frame,shoulder,elbow,color,3)
                         cv2.line(frame,elbow,wrist,color,3)
                         label(frame,f"{side} {angle:.0f} deg" + (" ALL ON/OFF" if toggle_pose else ""),
                               wrist[0]+5,wrist[1]-8,color)
-                        if room is None and eligible and not toggle_pose:
-                            dx,dy = wrist[0]-elbow[0],wrist[1]-elbow[1]
-                            length = max(1,forearm_span)
-                            end = (int(wrist[0]+dx/length*2*w),int(wrist[1]+dy/length*2*w))
-                            cv2.line(frame,wrist,end,color,2,cv2.LINE_AA)
                 if recovered_arms:
                     body = None
                 has_body_frame = body is not None
-                body_frame_changed = has_body_frame != had_body_frame
                 dim_frame_changed = False
                 if gesture.locked == ALL_LAMPS:
                     # Once the torso is lost, stay in camera coordinates until this adjustment ends.
@@ -525,27 +502,18 @@ def run(args):
                     if arms[side]["toggle_sustain"]:
                         arms[side]["toggle_hand"] = toggle_observation(p,hand_world[i],args.min_hand_pixels)
                     if i in finger_indices:
-                        arms[side].update(eligible=False,global_eligible=False)
+                        arms[side]["global_eligible"] = False
                     if not hand_large_enough(p,args.min_hand_pixels):
                         if not arms[side]["toggle_sustain"]:
                             label(frame,"HAND TOO SMALL",p[0][0]+5,p[0][1]+18)
                         continue
-                    local_hand = hand_state(hand_world[i])
-                    if side in camera_arms and local_hand == "POINTING":
-                        ray = room.index_ray(p,hand_world[i],camera_arms[side][2])
-                        if ray is not None:
-                            name = spatial_target(*ray,spatial_lamps,args.tolerance)
-                            arms[side].update(target=name,eligible=name is not None)
-                            if name is not None and gesture.locked is None:
-                                arms[side]["global_eligible"] = False
                     # In global mode, only distinguish a fist from a usable non-fist.
                     global_arm = (gesture.locked == ALL_LAMPS and gesture.arm == side
                                   or gesture.locked is None and arms[side]["global_eligible"]
                                   or gesture.blocked_global and gesture.blocked_arm == side)
-                    state = global_hand_state(hand_world[i]) if global_arm else local_hand
+                    state = global_hand_state(hand_world[i]) if global_arm else None
                     rotation = None
-                    if (global_arm and global_hand_usable(state) and not gesture.blocked
-                            or not global_arm and state == "OPEN_HAND"):
+                    if global_arm and global_hand_usable(state) and not gesture.blocked:
                         if args.rotation_mode == "dial":
                             rotation = dial_angle(p)
                         elif args.rotation_mode == "axial":
@@ -553,23 +521,20 @@ def run(args):
                         else:
                             _,e,r = ARMS[side]
                             global_dim = gesture.locked == ALL_LAMPS and gesture.arm == side
-                            changed = dim_frame_changed if global_dim else gesture.locked and body_frame_changed
-                            if {e,r} <= finite_world and not changed:
+                            if {e,r} <= finite_world and not dim_frame_changed:
                                 basis = None if global_dim and dim_in_camera else body
                                 rotation = anatomical_rotation(hand_world[i],pose_world[e],pose_world[r],basis)
                     arms[side].update(hand=state, rotation=rotation)
-                    color = ((220,100,255) if global_arm else
-                             (100,235,100) if state == "OPEN_HAND" else (255,180,90))
+                    color = (220,100,255) if global_arm else (255,180,90)
                     for a,b in HAND_EDGES:
                         cv2.line(frame,tuple(map(int,p[a])),tuple(map(int,p[b])),color,2,cv2.LINE_AA)
                     for point in p:
                         cv2.circle(frame,tuple(map(int,point)),3,color,-1)
-                    hand_label = (("ALL: fist closed" if state == "CLOSED_FIST" else
-                                   "ALL: hand uncertain" if state == "UNKNOWN" else "ALL: ready")
-                                  if global_arm else state)
-                    if not arms[side]["toggle_sustain"]:
+                    if global_arm and not arms[side]["toggle_sustain"]:
+                        hand_label = ("ALL: fist closed" if state == "CLOSED_FIST" else
+                                      "ALL: hand uncertain" if state == "UNKNOWN" else "ALL: ready")
                         label(frame,hand_label, p[0][0]+5,p[0][1]+18,color)
-                if not arms:
+                if not arms and not finger_hands:
                     for hand in observed_hands:
                         x,y = hand[0]
                         label(frame,"HAND SEEN - show shoulder and elbow",x+5,y+18,(255,200,80))
@@ -617,24 +582,15 @@ def run(args):
                     status = f"LOCK {gesture.locked} | thumb: {gesture.thumb_status}"
                     status += " | swing wrist: dim" if lamps[gesture.locked].on else " | lamp off"
                 elif gesture.adjusting:
-                    if gesture.locked == ALL_LAMPS:
-                        levels = [lamps[n].brightness for n in gesture.initial if n in lamps and lamps[n].on]
-                        status = (f"ROTATE ALL | {len(levels)} lit | {min(levels)}-{max(levels)}% | close fist to save"
-                                  if levels else "ALL OFF | close fist to exit")
-                    elif lamps[gesture.locked].on:
-                        status = f"ROTATE {gesture.locked} | {lamps[gesture.locked].brightness}% | close fist to stop"
-                    else:
-                        status = f"{gesture.locked} OFF | close fist to exit"
-                elif gesture.locked:
-                    status = f"LOCK {gesture.locked} - open hand to dim / bend to toggle"
-                elif gesture.blocked:
-                    status = "Tracking lost - release gesture or close fist"
+                    levels = [lamps[n].brightness for n in gesture.initial if n in lamps and lamps[n].on]
+                    status = (f"ROTATE ALL | {len(levels)} lit | {min(levels)}-{max(levels)}% | close fist to save"
+                              if levels else "ALL OFF | close fist to exit")
                 elif gesture.candidate:
                     progress = min(100,int(100*(now-gesture.since)/gesture.candidate_hold))
                     status = (f"ALL ON/OFF: {gesture.toggle_prompt}" if gesture.candidate[1] == TOGGLE_ALL
                               else f"Selecting {gesture.candidate[1]}: {progress}%")
                 else:
-                    status = "Point: lamp | Bent arm: dim all | Raised arm + fist or shaka: ON/OFF all"
+                    status = "Two fingers: lamp | Bent arm: dim all | Raised fist or shaka: ON/OFF all"
                 if placing_coordinates:
                     status = f"Lamp X Y Z above floor (m): {distance_text}_ | Enter: save"
                 elif pending_lamp is not None:
@@ -649,7 +605,7 @@ def run(args):
                     else:
                         status = f"Distance from camera (m): {distance_text}_ | Enter: save | Esc: cancel"
                 elif room and lamps and camera_pose is None and not (gesture.blocked or gesture.locked or gesture.candidate):
-                    status = "3D pointing: aim with two fingers or show more of the upper body"
+                    status = "3D pointing: show the hand and aim with two fingers"
                 if room_notice and not (gesture.blocked or gesture.locked or gesture.candidate):
                     status = room_notice
                 if room_error:
@@ -740,7 +696,6 @@ def main():
     parser.add_argument("--toggle-hold",type=float,default=DEFAULT_TOGGLE_HOLD,help="Verified seconds holding a fist or shaka overhead (default: %(default)s).")
     parser.add_argument("--toggle-grace",type=float,default=.35,help="Maximum tolerated uncertainty; paused time does not count.")
     parser.add_argument("--global-hold",type=float,default=0.5,help="Seconds to hold raised bent-arm pose.")
-    parser.add_argument("--angle",type=float,default=150)
     parser.add_argument("--tolerance",type=float,default=DEFAULT_POINTING_TOLERANCE,
                         help="Maximum angle from the pointing direction in degrees (default: %(default)s).")
     parser.add_argument("--confidence",type=float,default=0.6)
@@ -757,7 +712,7 @@ def main():
         parser.error("--horizontal-fov must be between 0 and 180 degrees, exclusive.")
     if bool(args.calibrate_points) != (args.horizontal_fov is not None or args.intrinsics is not None):
         parser.error("--calibrate-points requires --horizontal-fov or --intrinsics.")
-    if not 8 <= args.min_hand_pixels <= 100 or not 0 < args.sensitivity <= 10 or not .5 <= args.toggle_hold <= 10 or not 0 < args.toggle_grace <= 1 or not 0 < args.global_hold <= 10 or args.hold <= 0 or not 0 < args.angle <= 180 or not 0 < args.tolerance < 90 or not 0 <= args.confidence <= 1:
+    if not 8 <= args.min_hand_pixels <= 100 or not 0 < args.sensitivity <= 10 or not .5 <= args.toggle_hold <= 10 or not 0 < args.toggle_grace <= 1 or not 0 < args.global_hold <= 10 or args.hold <= 0 or not 0 < args.tolerance < 90 or not 0 <= args.confidence <= 1:
         parser.error("Invalid detection settings.")
     if args.download_model:
         download_model()

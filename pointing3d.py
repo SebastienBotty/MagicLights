@@ -208,15 +208,6 @@ class Room:
             return None
         return self.rays(pixels)*depths[:,None]
 
-    def index_ray(self, pixels, hand_world, wrist):
-        base, tip = np.asarray(pixels)[[5,8]]
-        if np.linalg.norm(tip-base) < 5:
-            return None
-        depths = wrist[2]+np.asarray(hand_world)[[5,8],2]-hand_world[0][2]
-        if not np.isfinite(depths).all() or np.any(depths <= 0):
-            return None
-        return self.rays((base,tip))*depths[:,None]
-
     def two_finger_ray(self, pixels, hand_world, wrist=None):
         """Place the hand's 3D pointing ray in the camera coordinate system."""
         hand = np.asarray(hand_world)

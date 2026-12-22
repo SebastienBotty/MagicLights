@@ -6,7 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from geometry import Gesture, Lamp, arm_points_away_from_rest, target_for
+from geometry import target_for
 from pointing3d import Room, spatial_target
 
 
@@ -90,10 +90,6 @@ class RoomTest(unittest.TestCase):
             self.assertEqual(target_for((0,0),(30,0),{"L1":(130,100*offset)}),expected)
             self.assertEqual(spatial_target((0,0,0),(0,0,1),{"L1":(offset,0,2)}),expected)
 
-    def test_downward_pointing_is_distinct_from_arm_at_rest(self):
-        self.assertTrue(arm_points_away_from_rest((0,0,0),(.4,.25,.1),(0,-1,0)))
-        self.assertFalse(arm_points_away_from_rest((0,0,0),(.04,.5,.1),(0,-1,0)))
-
     def test_two_finger_ray_can_recover_wrist_depth_without_an_arm(self):
         hand = np.zeros((21,3))
         hand[[5,9,13,17]] = [(-.03,.01,.03),(-.01,0,.05),(.01,.01,.04),(.03,.02,.03)]
@@ -107,54 +103,3 @@ class RoomTest(unittest.TestCase):
             self.assertEqual(spatial_target(*ray,{"L1":target,"L2":target+(.6,0,0)}),"L1")
         collapsed = np.tile(pixels[0],(21,1))
         self.assertIsNone(self.room.two_finger_ray(collapsed,hand))
-
-    def test_index_direction_uses_camera_depth_and_pixel_direction(self):
-        hand = np.zeros((21,3))
-        hand[5,2] = .02
-        hand[8,2] = .05
-        points = np.zeros((21,2))
-        points[5] = (650,360)
-        points[8] = (675,360)
-        ray = self.room.index_ray(points,hand,(0,0,3))
-        np.testing.assert_allclose(self.room.project(ray),points[[5,8]],atol=1e-5)
-        np.testing.assert_allclose(ray[:,2],(3.02,3.05))
-        points[8] = points[5]
-        self.assertIsNone(self.room.index_ray(points,hand,(0,0,3)))
-
-
-class SpatialGestureTest(unittest.TestCase):
-    def setUp(self):
-        self.gesture = Gesture()
-        self.lamps = {"L1":Lamp()}
-
-    def update(self, now, angle=170, hand=None, axis=(1,0,0), eligible=True, target="L1", **extra):
-        arm = dict(angle=angle,hand=hand,upper_arm=axis,eligible=eligible,target=target,spatial=True,**extra)
-        self.gesture.update(now,{"right":arm},self.lamps)
-
-    def test_select_and_bend_without_visible_fingers(self):
-        self.update(0, toggle_pose=True)
-        self.update(.81, toggle_pose=True)
-        self.assertEqual(self.gesture.locked,"L1")
-        self.assertFalse(self.lamps["L1"].on)
-        self.update(1.,angle=100,eligible=False,target=None)
-        self.update(1.21,angle=100,eligible=False,target=None)
-        self.assertTrue(self.lamps["L1"].on)
-        self.assertIsNone(self.gesture.locked)
-
-    def test_lowering_the_whole_arm_does_not_count_as_bending_to_toggle(self):
-        self.update(0.)
-        self.update(.81)
-        self.update(1.,angle=100,axis=(0,1,0),eligible=False,target=None)
-        self.update(1.21,angle=100,axis=(0,1,0),eligible=False,target=None)
-        self.assertFalse(self.lamps["L1"].on)
-
-    def test_pointing_with_bent_arm_needs_deliberate_bend_after_lock(self):
-        self.update(0.,angle=100,hand="POINTING")
-        self.update(.81,angle=100,hand="POINTING")
-        self.update(1.01,angle=100,hand="POINTING")
-        self.update(1.22,angle=100,hand="POINTING")
-        self.assertEqual(self.gesture.locked,"L1")
-        self.assertFalse(self.lamps["L1"].on)
-        self.update(1.4,angle=80,hand="POINTING")
-        self.update(1.61,angle=80,hand="POINTING")
-        self.assertTrue(self.lamps["L1"].on)

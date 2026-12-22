@@ -73,27 +73,6 @@ def _joint_angle(a, b, c):
     return degrees(acos(max(-1., min(1., _dot(u,v))))) if u and v else None
 
 
-def hand_state(points):
-    """Classify fingers for individual lamp control only."""
-    if len(points) != 21 or not all(isfinite(v) for p in points for v in p):
-        return "UNKNOWN"
-    fingers = []
-    for m in (5,9,13,17):
-        pip = _joint_angle(points[m], points[m+1], points[m+2])
-        dip = _joint_angle(points[m+1], points[m+2], points[m+3])
-        if pip is None or dip is None:
-            return "UNKNOWN"
-        fingers.append("straight" if pip >= 155 and dip >= 145 else
-                       "bent" if pip <= 115 or dip <= 105 else "uncertain")
-    if all(f == "straight" for f in fingers):
-        return "OPEN_HAND"
-    if all(f == "bent" for f in fingers):
-        return "CLOSED_FIST"
-    if fingers == ["straight","bent","bent","bent"]:
-        return "POINTING"
-    return "UNKNOWN"
-
-
 @dataclass(frozen=True)
 class ThumbPose:
     spread: float
@@ -249,20 +228,6 @@ def camera_vertical(tilt):
     """Up in camera coordinates for a downward tilt measured from horizontal."""
     angle = radians(tilt)
     return 0., -cos(angle), -sin(angle)
-
-
-def pointing_height_ok(shoulder, wrist, hips, up, torso_length):
-    """Reject a low resting arm before testing the pointing ray in the image."""
-    if hips:
-        minimum = min(_dot(hip,up) for hip in hips) - .1*torso_length
-    else:
-        minimum = _dot(shoulder,up) - .65*torso_length
-    return _dot(wrist,up) > minimum
-
-
-def arm_points_away_from_rest(shoulder, wrist, up):
-    direction = _unit(_sub(wrist,shoulder))
-    return direction is not None and _dot(direction,up) > -.8
 
 
 def raised_arm(shoulder, elbow, wrist, angle, up, relaxed=False):
@@ -511,15 +476,12 @@ class Gesture:
         self.rotation = 0.
         self.filtered = 0.
         self.previous = None
-        self.open_since = None
-        self.pointing_angle = None
         self.two_finger_lock = False
         self.thumb_armed = False
         self.thumb_rearm_at = 0.
         self.thumb_reference = None
         self.thumb_source = None
         self.thumb_status = "lift to arm"
-        self.pose_pointing_axis = None
         self.release_since = None
         self.release_kind = None
         self.last_seen = None
@@ -590,8 +552,7 @@ class Gesture:
 
     def _begin(self, data, lamps):
         self.adjusting = True
-        names = lamps if self.locked == ALL_LAMPS else [self.locked]
-        self.initial = {name: lamps[name].brightness for name in names}
+        self.initial = {name: lamp.brightness for name,lamp in lamps.items()}
         self.previous = data["rotation"]
 
     def _commit_global(self, now):
@@ -619,13 +580,9 @@ class Gesture:
         self.previous = None
         # Drop pending filter motion so returning to tracking cannot change brightness.
         self.rotation = self.filtered
-        self.open_since = self.release_since = self.release_kind = None
+        self.release_since = self.release_kind = None
         if now - self.last_seen >= self.loss:
-            side, global_mode = self.arm, self.locked == ALL_LAMPS
             self.reset()
-            if not global_mode:
-                self.blocked = True
-                self.blocked_arm = side
 
     def _update_two_finger_lock(self, now, data, lamps):
         lamp = lamps.get(self.locked)
@@ -694,86 +651,36 @@ class Gesture:
             self._update_two_finger_lock(now,finger_hands.get(self.arm),lamps)
             return
         if self.blocked:
-            if self.rearm_at is not None:
-                if now >= self.rearm_at:
-                    self.reset()
-                return
-            # Tracking-loss recovery still checks the same arm.
-            data = arms.get(self.blocked_arm)
-            if data:
-                hand = data.get("hand")
-                if data["angle"] < 125 or hand == "CLOSED_FIST":
-                    self.reset()
+            if now >= self.rearm_at:
+                self.reset()
             return
-        if self.locked:
+        if self.locked == ALL_LAMPS:
             data = arms.get(self.arm)
-            hand = data.get("hand") if data else None
-            rotation = data.get("rotation") if data else None
-            global_mode = self.locked == ALL_LAMPS
             if data is None:
                 self._pause(now)
                 return
-            if not global_mode and hand is None and not self.adjusting and self.pose_pointing_axis is not None:
-                upper_arm = data.get("upper_arm")
-                axis = _unit(upper_arm) if upper_arm is not None else None
-                # Arm-only selection accepts a bend while the upper arm stays aimed.
-                if (axis is not None and _dot(axis,self.pose_pointing_axis) >= .8
-                        and (not data["eligible"] or data["target"] == self.locked)):
-                    hand = "POINTING"
-            if global_mode:
-                # Check the fist before using orientation or any remaining filter motion.
-                if hand == "CLOSED_FIST":
-                    self._commit_global(now)
-                    return
-                pose = data.get("global_sustain")
-                if pose is None:
-                    self._pause(now)
-                    return
-                if not pose:
-                    self.last_seen = now
-                    self.paused = True
-                    self.previous = None
-                    self.rotation = self.filtered
-                    if self._release(now,"global_end"):
-                        self.reset()
-                    return
-                if not global_hand_usable(hand) or not rotation_valid(rotation):
-                    self._pause(now)
-                    return
-            elif (hand not in ("POINTING","OPEN_HAND","CLOSED_FIST")
-                  or (hand == "OPEN_HAND" and not rotation_valid(rotation))
-                  or (self.adjusting and hand == "POINTING")):
+            hand,rotation = data.get("hand"),data.get("rotation")
+            # Check the fist before using orientation or any remaining filter motion.
+            if hand == "CLOSED_FIST":
+                self._commit_global(now)
+                return
+            pose = data.get("global_sustain")
+            if pose is None:
+                self._pause(now)
+                return
+            if not pose:
+                self.last_seen = now
+                self.paused = True
+                self.previous = None
+                self.rotation = self.filtered
+                if self._release(now,"global_end"):
+                    self.reset()
+                return
+            if not global_hand_usable(hand) or not rotation_valid(rotation):
                 self._pause(now)
                 return
             self.last_seen = now
             self.paused = False
-            if not global_mode and hand == "CLOSED_FIST":
-                self.previous = None
-                self.rotation = self.filtered
-                self.open_since = None
-                if self._release(now, "fist"):
-                    self.reset()
-                return
-            if not self.adjusting:
-                # Retain the old on/off command, only before dimming starts.
-                if hand == "POINTING":
-                    angle = data["angle"]
-                    self.pointing_angle = angle if self.pointing_angle is None else max(angle,self.pointing_angle)
-                    if angle < 125 and self.pointing_angle-angle >= 15:
-                        self.open_since = None
-                        if self._release(now, "bend"):
-                            lamps[self.locked].on = not lamps[self.locked].on
-                            self.reset()
-                        return
-                self.release_kind = self.release_since = None
-                if hand == "OPEN_HAND" and rotation_valid(rotation):
-                    if self.open_since is None:
-                        self.open_since = now
-                    if now - self.open_since >= self.release:
-                        self._begin(data, lamps)
-                else:
-                    self.open_since = None
-                return
             self.release_kind = self.release_since = None
             if self.previous is None:
                 self.previous = rotation
@@ -828,14 +735,6 @@ class Gesture:
             key = finger_keys[0]
         elif not toggle_arms and not finger_keys and len(raised) == 1:
             key = (raised[0],ALL_LAMPS)
-        if key is None and not finger_keys:
-            global_pose = any(data.get("toggle_pose") or data.get("global_eligible") for data in arms.values())
-            viable = [(side,data["target"]) for side,data in arms.items()
-                      if data["eligible"] and data["target"] in lamps
-                      and (data.get("spatial") or not global_pose)
-                      and (data.get("hand") in ("POINTING","OPEN_HAND")
-                           or data.get("spatial") and data.get("hand") is None)]
-            key = viable[0] if len(viable) == 1 else None
         if key != self.candidate:
             self._reset_toggle_hold()
             self.candidate, self.since = key, now
@@ -855,11 +754,4 @@ class Gesture:
                 self.thumb_source = data.get("thumb_source")
                 self._update_two_finger_lock(now,data,lamps)
                 return
-            data = arms[self.arm]
-            if self.locked != ALL_LAMPS:
-                self.pointing_angle = data["angle"]
-                if data.get("hand") is None:
-                    self.pose_pointing_axis = _unit(data["upper_arm"])
-            rotation = data.get("rotation")
-            if (self.locked == ALL_LAMPS or data.get("hand") == "OPEN_HAND") and rotation_valid(rotation):
-                self._begin(data, lamps)
+            self._begin(arms[self.arm],lamps)
