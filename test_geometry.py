@@ -298,6 +298,22 @@ class TwoFingerGestureTest(unittest.TestCase):
         self.update(1.51,"DOWN")
         self.assertFalse(self.lamps["L1"].on)
 
+    def test_thumb_rearms_without_lifting_after_half_a_second(self):
+        self.lock()
+        self.update(.5,"DOWN")
+        self.update(.625,"DOWN")
+        self.assertTrue(self.lamps["L1"].on)
+        self.update(.9,"DOWN")
+        self.update(1.124,"DOWN")
+        self.assertTrue(self.lamps["L1"].on)
+        self.update(1.125,"DOWN")
+        self.update(1.2,"DOWN")
+        self.assertTrue(self.lamps["L1"].on)
+        self.update(1.25,"DOWN")
+        self.assertFalse(self.lamps["L1"].on)
+        self.update(1.4,"DOWN")
+        self.assertFalse(self.lamps["L1"].on)
+
     def test_partial_thumb_press_toggles(self):
         self.lock()
         points = hand_points([1,1,0,0])

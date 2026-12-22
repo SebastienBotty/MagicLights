@@ -21,7 +21,7 @@ Le réglage de la luminosité s'applique uniquement aux lampes allumées, en sol
 ### Pointage à deux doigts
 
 - **Sélection** : pointer avec l'index et le majeur tendus et les deux autres doigts repliés. Tenir 0,4 s pour verrouiller la lampe, même avec le coude plié.
-- **Allumage / extinction** : lever le pouce jusqu'à ce que le simulateur affiche `thumb: ready`. Le rabattre brièvement vers la paume en gardant les deux doigts tendus, puis le relever pour réarmer la commande.
+- **Allumage / extinction** : lever le pouce jusqu'à ce que le simulateur affiche `thumb: ready`, puis le rabattre vers la paume en gardant les deux doigts tendus. La commande se réarme après 0,5 s. Si le pouce reste rabattu, une nouvelle pression peut alors être validée.
 - **Luminosité** : orienter le poignet vers la gauche ou la droite. La cible reste verrouillée pendant le mouvement. Relâcher le geste pour libérer la cible.
 
 En mode calibré, le rayon des doigts est calculé en 3D et peut être placé à partir de la main si le bras est masqué. Sans calibration, le simulateur compare les directions à l'écran. La forme du geste peut être reconnue à l'écran si les deux doigts tendus y sont nets et que leurs angles 3D sont incertains. La détection du pouce est relancée sur un recadrage de la main. Le pouce doit rester suffisamment visible, surtout à distance.

@@ -515,6 +515,7 @@ class Gesture:
         self.pointing_angle = None
         self.two_finger_lock = False
         self.thumb_armed = False
+        self.thumb_rearm_at = 0.
         self.thumb_reference = None
         self.thumb_source = None
         self.thumb_status = "lift to arm"
@@ -652,21 +653,28 @@ class Gesture:
         flexion = reference.bend-thumb.bend
         pressed = spread_drop >= .16 or clearance_drop >= .18 or flexion >= 30
         raised = thumb.raised and spread_drop < .08 and clearance_drop < .10 and flexion < 15
-        if raised and not self.thumb_armed:
+        if now < self.thumb_rearm_at:
+            self.release_since = self.release_kind = None
+        elif raised and not self.thumb_armed:
             if self._release(now,"thumb_up",.10):
                 self.thumb_armed = True
                 self.thumb_reference = thumb
         elif pressed and self.thumb_armed:
             if self._release(now,"thumb_down",.10):
                 lamp.on = not lamp.on
-                self.thumb_armed = False
+                self.thumb_rearm_at = now + .5
+                self.release_since = self.release_kind = None
                 self.previous = None
         else:
             self.release_since = self.release_kind = None
 
-        self.thumb_status = ("lift to arm" if not self.thumb_armed else "pressing" if pressed else "ready")
+        cooldown = now < self.thumb_rearm_at
+        if cooldown:
+            self.thumb_status = f"ready in {self.thumb_rearm_at-now:.1f}s"
+        else:
+            self.thumb_status = ("lift to arm" if not self.thumb_armed else "pressing" if pressed else "ready")
         yaw = data["yaw"]
-        if not lamp.on or yaw is None or (pressed and self.thumb_armed):
+        if not lamp.on or yaw is None or (pressed and self.thumb_armed and not cooldown):
             self.previous = None
             return
         if self.previous is None or abs(angle_delta(yaw,self.previous)) > 65:
