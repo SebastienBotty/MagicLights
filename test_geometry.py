@@ -697,15 +697,13 @@ class GlobalGestureTest(unittest.TestCase):
         self.assertEqual([l.brightness for l in self.lamps.values()],levels)
         self.assertEqual(self.g.locked,ALL_LAMPS)
 
-    def test_unknown_arm_pose_pauses_not_rearms(self):
+    def test_unknown_arm_pose_pauses_then_resets(self):
         self.start()
         self.update(.7,sustain=None)
         self.assertTrue(self.g.paused)
-        self.update(1.2,sustain=None)
-        self.assertTrue(self.g.blocked)
-        self.update(1.3,sustain=None)
-        self.assertTrue(self.g.blocked)
-        self.update(1.4,sustain=False,eligible=False)
+        self.update(1.2,sustain=None,eligible=False)
+        self.assertIsNone(self.g.locked)
+        self.assertIsNone(self.g.candidate)
         self.assertFalse(self.g.blocked)
 
     def test_fingers_do_not_affect_anatomical_rotation(self):
@@ -724,20 +722,18 @@ class GlobalGestureTest(unittest.TestCase):
         self.assertEqual([l.brightness for l in self.lamps.values()],levels)
         self.assertIsNone(self.g.locked)
 
-    def test_loss_does_not_restart_held_global_gesture(self):
+    def test_loss_allows_a_fresh_hold_without_lowering_the_arm(self):
         self.start()
-        self.g.update(1.1,{},self.lamps)
-        self.assertTrue(self.g.blocked)
-        self.update(1.2)
-        self.update(2)
-        self.assertTrue(self.g.blocked)
-        self.update(2.1,hand="CLOSED_FIST")
-        self.assertTrue(self.g.blocked)
-        self.update(2.2,eligible=False,sustain=False)
+        self.update(.6,rotation=35)
+        levels = [lamp.brightness for lamp in self.lamps.values()]
+        self.g.update(1.11,{},self.lamps)
         self.assertFalse(self.g.blocked)
-        self.update(2.3)
-        self.update(2.9)
+        self.update(1.25,rotation=-25)
+        self.update(1.74,rotation=-25)
+        self.assertIsNone(self.g.locked)
+        self.update(1.75,rotation=-25)
         self.assertEqual(self.g.locked,ALL_LAMPS)
+        self.assertEqual([lamp.brightness for lamp in self.lamps.values()],levels)
 
     def test_global_priority_and_ambiguity(self):
         self.g.update(0,{**global_arm(),**{"left":arm()["right"]}},self.lamps)

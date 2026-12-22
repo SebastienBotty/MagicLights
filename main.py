@@ -628,8 +628,7 @@ def run(args):
                 elif gesture.locked:
                     status = f"LOCK {gesture.locked} - open hand to dim / bend to toggle"
                 elif gesture.blocked:
-                    status = ("Tracking lost - lower active arm" if gesture.blocked_global
-                              else "Tracking lost - release gesture or close fist")
+                    status = "Tracking lost - release gesture or close fist"
                 elif gesture.candidate:
                     progress = min(100,int(100*(now-gesture.since)/gesture.candidate_hold))
                     status = (f"ALL ON/OFF: {gesture.toggle_prompt}" if gesture.candidate[1] == TOGGLE_ALL

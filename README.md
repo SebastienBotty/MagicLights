@@ -57,7 +57,7 @@ Après une commande globale d'allumage ou d'extinction, la détection se réarme
 - Filtrage des petites variations, seuils de maintien et tolérances de posture.
 - Pour la commande globale marche/arrêt, le programme vérifie la position des doigts en 3D. Si un seul bras est levé et que la main est mal suivie, il relance la détection autour du poignet. La main doit rester visible pour que le maintien soit compté.
 - Si un obstacle masque une partie du corps et que la main reste détectée, le simulateur réessaie de suivre l'épaule, le coude et le poignet autour de cette main. Ce suivi partiel permet les commandes globales, y compris si l'autre bras ou les hanches sont masqués. Si le bras actif ne peut plus être suivi, le réglage se met en pause.
-- Suspension du réglage en cas de perte de suivi ou de geste ambigu, afin d'éviter les changements brusques de luminosité.
+- Suspension du réglage en cas de perte de suivi ou de geste ambigu. Après 0,5 s de perte pendant un réglage global, le geste se réinitialise en conservant la luminosité. Une fois le suivi rétabli, le maintien habituel suffit pour reprendre, même si le bras est resté levé.
 - Traitement vidéo entièrement local pendant l'utilisation.
 
 ## Technologies

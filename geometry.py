@@ -622,9 +622,9 @@ class Gesture:
         if now - self.last_seen >= self.loss:
             side, global_mode = self.arm, self.locked == ALL_LAMPS
             self.reset()
-            self.blocked = True
-            self.blocked_arm = side
-            self.blocked_global = global_mode
+            if not global_mode:
+                self.blocked = True
+                self.blocked_arm = side
 
     def _update_two_finger_lock(self, now, data, lamps):
         lamp = lamps.get(self.locked)
@@ -694,10 +694,7 @@ class Gesture:
             data = arms.get(self.blocked_arm)
             if data:
                 hand = data.get("hand")
-                # Once global tracking is lost, only a confirmed exit from the arm pose rearms.
-                neutral = data.get("global_sustain") is False if self.blocked_global else (
-                    data["angle"] < 125 or hand == "CLOSED_FIST")
-                if neutral:
+                if data["angle"] < 125 or hand == "CLOSED_FIST":
                     self.reset()
             return
         if self.locked:
