@@ -10,7 +10,7 @@ from geometry import (elbow_angle, target_for, Gesture, Lamp, hand_state,
                       anatomical_rotation, torso_frame, rotation_step, hand_large_enough,
                       elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest,
                       arm_posture, TOGGLE_ALL, toggle_hand_state, two_finger_thumb, palm_yaw, ThumbPose)
-from main import keep_global_arm, recover_partial_pose, retry_toggle_hand
+from main import keep_global_arm, recover_partial_pose, retry_toggle_hand, wrist_crop_hand
 
 
 def arm(angle=170, target="L1", rotation=0., hand="POINTING"):
@@ -248,9 +248,9 @@ class TwoFingerGestureTest(unittest.TestCase):
         self.g = Gesture()
         self.lamps = {"L1":Lamp(),"L2":Lamp()}
 
-    def update(self, now, thumb="UP", yaw=0, target="L1"):
+    def update(self, now, thumb="UP", yaw=0, target="L1", source="frame"):
         poses = {"UP":ThumbPose(.4,.51,180),"DOWN":ThumbPose(-.28,.2,110),"UNSEEN":None}
-        observation = {"fingers:Left":dict(target=target,thumb=poses.get(thumb,thumb),yaw=yaw)} if thumb else {}
+        observation = {"fingers:Left":dict(target=target,thumb=poses.get(thumb,thumb),thumb_source=source,yaw=yaw)} if thumb else {}
         self.g.update(now,{},self.lamps,observation)
 
     def lock(self):
@@ -285,6 +285,39 @@ class TwoFingerGestureTest(unittest.TestCase):
         self.update(.45,thumb)
         self.update(.58,thumb)
         self.assertTrue(self.lamps["L1"].on)
+
+    def test_outward_but_bent_thumb_can_arm(self):
+        self.update(0,"UNSEEN")
+        self.update(.4,"UNSEEN")
+        raised = ThumbPose(.19,.52,116)
+        self.update(.45,raised)
+        self.update(.56,raised)
+        self.assertEqual(self.g.thumb_status,"ready")
+
+    def test_changing_landmark_source_cannot_fake_a_press(self):
+        self.lock()
+        self.update(.45,"DOWN",source="crop")
+        self.update(.58,"DOWN",source="crop")
+        self.assertFalse(self.lamps["L1"].on)
+        self.update(.65,source="crop")
+        self.update(.76,source="crop")
+        self.update(.85,"DOWN",source="crop")
+        self.update(.96,"DOWN",source="crop")
+        self.assertTrue(self.lamps["L1"].on)
+
+    def test_hand_crop_includes_fingertips_far_from_the_wrist(self):
+        frame = np.zeros((200,300,3),dtype=np.uint8)
+        points = [(80,100)]*21
+        points[8] = (220,100)
+        world = [SimpleNamespace(x=x,y=y,z=z) for x,y,z in hand_points([1,1,0,0])]
+
+        def detect(crop):
+            self.assertGreaterEqual(crop.shape[1],224)
+            landmarks = [SimpleNamespace(x=(x-38)/224,y=y/200) for x,y in points]
+            return SimpleNamespace(hand_landmarks=[landmarks],hand_world_landmarks=[world])
+
+        pixels,_ = wrist_crop_hand(frame,points[0],30,detect,hand_pixels=points)
+        np.testing.assert_allclose(pixels,points)
 
     def test_selects_without_thumb_and_then_arms_on_lift(self):
         self.update(0,"UNSEEN")

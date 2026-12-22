@@ -10,7 +10,7 @@ from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, TOGGLE_HANDS, DEFAUL
                       overhead_arm, head_top_height, pointing_height_ok, distance, elbow_angle, target_for, DEFAULT_POINTING_TOLERANCE,
                       hand_state, toggle_observation, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
                       anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough,
-                      two_finger_thumb, palm_yaw)
+                      two_finger_thumb, measure_thumb, palm_yaw)
 
 ROOT = Path(__file__).resolve().parent
 MODEL = ROOT / "pose_landmarker_lite.task"
@@ -68,14 +68,19 @@ def lamp_labels(room):
     return positions,set(outside)
 
 
-def wrist_crop_hand(rgb, wrist, forearm_span, detect):
+def wrist_crop_hand(rgb, wrist, forearm_span, detect, *, hand_pixels=None):
     import cv2
 
     height,width = rgb.shape[:2]
     x,y = wrist
     radius = int(min(.18*min(width,height),max(22,.7*forearm_span)))
+    if hand_pixels is not None:
+        xs,ys = zip(*hand_pixels)
+        span = max(max(xs)-min(xs),max(ys)-min(ys))
+        radius = max(22,int(.8*span))
+        x,y = int((min(xs)+max(xs))/2),int((min(ys)+max(ys))/2)
     left,top = max(0,x-radius),max(0,y-radius)
-    crop = rgb[top:y+radius,left:x+radius]
+    crop = rgb[top:max(0,y+radius),left:max(0,x+radius)]
     h,w = crop.shape[:2]
     if min(h,w) < 16:
         return None
@@ -478,20 +483,26 @@ def run(args):
                         key = f"fingers:{hand_label}"
                         if gesture.two_finger_lock and key != gesture.arm:
                             continue
-                        pointing,thumb = two_finger_thumb(world)
-                        if ((pointing or key == gesture.arm) and thumb is None
-                                or not hand_large_enough(pixels,args.min_hand_pixels)):
+                        holding = gesture.two_finger_lock
+                        pointing,thumb = two_finger_thumb(world,holding=holding)
+                        source = "frame"
+                        if pointing or holding or not hand_large_enough(pixels,args.min_hand_pixels):
                             crop = wrist_crop_hand(rgb,tuple(map(int,pixels[0])),
-                                                   3*distance(pixels[0],pixels[9]),detect_crop)
+                                                   3*distance(pixels[0],pixels[9]),detect_crop,hand_pixels=pixels)
                             if crop is not None and hand_large_enough(crop[0],8):
-                                recovered_pointing,recovered_thumb = two_finger_thumb(crop[1])
-                                if recovered_pointing and (recovered_thumb is not None or not pointing):
-                                    (pixels,world),thumb = crop,recovered_thumb
-                                    pointing = True
+                                recovered_pointing,recovered_thumb = two_finger_thumb(crop[1],holding=holding)
+                                if pointing and recovered_thumb is None:
+                                    recovered_thumb = measure_thumb(crop[1])
+                                keep_frame = holding and gesture.thumb_armed and gesture.thumb_source == "frame" and thumb is not None
+                                if (not keep_frame and recovered_thumb is not None
+                                        and all(0 <= x < w and 0 <= y < h for x,y in crop[0][2:5])):
+                                    thumb,source = recovered_thumb,"crop"
+                                if recovered_pointing and not pointing:
+                                    (pixels,world),pointing = crop,True
                         if not pointing:
                             continue
                         finger_indices.add(i)
-                        if any(not (0 <= x < w and 0 <= y < h) for x,y in pixels[2:5]):
+                        if source == "frame" and any(not (0 <= x < w and 0 <= y < h) for x,y in pixels[2:5]):
                             thumb = None
                         base = tuple((a+b)/2 for a,b in zip(pixels[5],pixels[9]))
                         tip = tuple((a+b)/2 for a,b in zip(pixels[8],pixels[12]))
@@ -503,7 +514,7 @@ def run(args):
                                 name = spatial_target(*ray,spatial_lamps,args.tolerance)
                         elif name is None:
                             name = target_for(base,tip,points,args.tolerance,min_span=6)
-                        finger_hands[key] = dict(target=name,thumb=thumb,yaw=palm_yaw(world,camera_up))
+                        finger_hands[key] = dict(target=name,thumb=thumb,thumb_source=source,yaw=palm_yaw(world,camera_up))
                         color = (80,230,80) if name else (60,180,255)
                         cv2.line(frame,tuple(map(int,base)),tuple(map(int,tip)),color,2,cv2.LINE_AA)
                         label(frame,f"TWO FINGERS | {name or 'aim'}",tip[0]+5,tip[1]-8,color)
