@@ -19,8 +19,8 @@ La cible reste verrouillée pendant le réglage, même lorsque le bras ne pointe
 
 ### Pointage à deux doigts
 
-- **Sélection** : pointer avec l'index et le majeur tendus, pouce écarté et deux autres doigts repliés. Tenir 0,4 s pour verrouiller la lampe, même avec le coude plié.
-- **Allumage / extinction** : rabattre brièvement le pouce vers la paume en gardant les deux doigts tendus. Relever le pouce avant la pression suivante.
+- **Sélection** : pointer avec l'index et le majeur tendus et les deux autres doigts repliés. Tenir 0,4 s pour verrouiller la lampe, même avec le coude plié.
+- **Allumage / extinction** : lever le pouce jusqu'à ce que le simulateur affiche `thumb: ready`. Le rabattre brièvement vers la paume en gardant les deux doigts tendus, puis le relever pour réarmer la commande.
 - **Luminosité** : orienter le poignet vers la gauche ou la droite. La cible reste verrouillée pendant le mouvement. Relâcher le geste pour libérer la cible.
 
 En mode calibré, le rayon des doigts est calculé en 3D et peut être placé à partir de la main si le bras est masqué. Sans calibration, le simulateur compare les directions à l'écran. Les doigts et le pouce doivent rester suffisamment visibles, surtout à distance ou lorsque la main pointe vers la caméra.

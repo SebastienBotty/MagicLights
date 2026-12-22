@@ -478,21 +478,21 @@ def run(args):
                         key = f"fingers:{hand_label}"
                         if gesture.two_finger_lock and key != gesture.arm:
                             continue
-                        thumb = two_finger_thumb(world)
-                        if (thumb == "UNSEEN" or key == gesture.arm and thumb is None
+                        pointing,thumb = two_finger_thumb(world)
+                        if ((pointing or key == gesture.arm) and thumb is None
                                 or not hand_large_enough(pixels,args.min_hand_pixels)):
                             crop = wrist_crop_hand(rgb,tuple(map(int,pixels[0])),
                                                    3*distance(pixels[0],pixels[9]),detect_crop)
                             if crop is not None and hand_large_enough(crop[0],8):
-                                recovered_thumb = two_finger_thumb(crop[1])
-                                if recovered_thumb not in (None,"UNSEEN"):
+                                recovered_pointing,recovered_thumb = two_finger_thumb(crop[1])
+                                if recovered_pointing and (recovered_thumb is not None or not pointing):
                                     (pixels,world),thumb = crop,recovered_thumb
-                        if thumb is None:
+                                    pointing = True
+                        if not pointing:
                             continue
                         finger_indices.add(i)
-                        if (distance(pixels[2],pixels[4]) < 2 or
-                                any(not (0 <= x < w and 0 <= y < h) for x,y in pixels[2:5])):
-                            thumb = "UNSEEN"
+                        if any(not (0 <= x < w and 0 <= y < h) for x,y in pixels[2:5]):
+                            thumb = None
                         base = tuple((a+b)/2 for a,b in zip(pixels[5],pixels[9]))
                         tip = tuple((a+b)/2 for a,b in zip(pixels[8],pixels[12]))
                         name = gesture.locked if gesture.two_finger_lock else None
@@ -603,7 +603,7 @@ def run(args):
                 elif gesture.paused:
                     status = f"PAUSED {gesture.locked} - show {'hand' if gesture.two_finger_lock else 'hand and arm'}"
                 elif gesture.two_finger_lock:
-                    status = f"LOCK {gesture.locked} | thumb: ON/OFF | swing wrist: dim"
+                    status = f"LOCK {gesture.locked} | thumb: {gesture.thumb_status} | swing wrist: dim"
                 elif gesture.adjusting:
                     if gesture.locked == ALL_LAMPS:
                         levels = [lamps[n].brightness for n in gesture.initial if n in lamps]

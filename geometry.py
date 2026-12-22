@@ -94,41 +94,49 @@ def hand_state(points):
     return "UNKNOWN"
 
 
+@dataclass(frozen=True)
+class ThumbPose:
+    spread: float
+    clearance: float
+    bend: float
+
+    @property
+    def raised(self):
+        return self.spread >= .22 and self.bend >= 125
+
+
 def two_finger_thumb(points):
-    """Return the thumb position if index and middle fingers are pointing together."""
+    """Detect the two-finger pose and measure the thumb relative to the palm."""
     if len(points) != 21 or not all(isfinite(x) for i in (0,*range(5,21)) for x in points[i]):
-        return None
+        return False,None
     directions = []
     for base in (5,9,13,17):
         a,b,c,d = points[base:base+4]
         pip, dip = _joint_angle(a,b,c), _joint_angle(b,c,d)
         if pip is None or dip is None:
-            return None
+            return False,None
         if base < 13:
             axis = _unit(_sub(d,a))
             if axis is None or pip < 145 or dip < 130:
-                return None
+                return False,None
             directions.append(axis)
         elif pip > 128 and dip > 115:
-            return None
+            return False,None
     if _dot(*directions) < .80:
-        return None
+        return False,None
 
     mcp,ip,tip = points[2:5]
     if not all(isfinite(x) for joint in (mcp,ip,tip) for x in joint):
-        return "UNSEEN"
+        return True,None
     bend = _joint_angle(mcp,ip,tip)
     palm = _sub(points[5],points[17])
     width = hypot(*palm)
     thumb_length = hypot(*_sub(ip,mcp))+hypot(*_sub(tip,ip))
     if bend is None or width < 1e-8 or thumb_length < .3*width:
-        return "UNSEEN"
+        return True,None
     spread = _dot(_sub(tip,mcp),palm)/width**2
-    if spread >= .30 and bend >= 135:
-        return "UP"
-    if spread <= .10:
-        return "DOWN"
-    return "MIDDLE"
+    clearance = hypot(*_sub(tip,points[5]))/width
+    return True,ThumbPose(spread,clearance,bend)
 
 
 def palm_yaw(points, up):
@@ -480,6 +488,8 @@ class Gesture:
         self.pointing_angle = None
         self.two_finger_lock = False
         self.thumb_armed = False
+        self.thumb_reference = None
+        self.thumb_status = "lift to arm"
         self.pose_pointing_axis = None
         self.release_since = None
         self.release_kind = None
@@ -544,10 +554,10 @@ class Gesture:
         if self.toggle_elapsed + 1e-9 >= self.toggle_hold:
             self._toggle_all(now,side,lamps)
 
-    def _release(self, now, kind):
+    def _release(self, now, kind, hold=None):
         if self.release_kind != kind:
             self.release_kind, self.release_since = kind, now
-        return now - self.release_since >= self.release
+        return now - self.release_since >= (self.release if hold is None else hold)
 
     def _begin(self, data, lamps):
         self.adjusting = True
@@ -593,29 +603,38 @@ class Gesture:
         if lamp is None or now-self.last_seen >= self.loss:
             self.reset()
             return
-        if data is None:
-            self.paused = True
-            self.previous = None
+        self.paused = data is None
+        if data is not None:
+            self.last_seen = now
+        thumb = data["thumb"] if data is not None else None
+        if thumb is None:
             self.thumb_armed = False
+            self.thumb_reference = self.previous = None
             self.release_since = self.release_kind = None
+            self.thumb_status = "not seen"
             return
 
-        self.last_seen, self.paused = now, False
-        thumb, yaw = data["thumb"],data["yaw"]
-        if thumb == "UNSEEN":
-            self.thumb_armed = False
-        if thumb == "UP" and not self.thumb_armed:
-            if self._release(now,"thumb_up"):
+        reference = self.thumb_reference or thumb
+        spread_drop = reference.spread-thumb.spread
+        clearance_drop = reference.clearance-thumb.clearance
+        flexion = reference.bend-thumb.bend
+        pressed = spread_drop >= .16 or clearance_drop >= .18 or flexion >= 30
+        raised = thumb.raised and spread_drop < .08 and clearance_drop < .10 and flexion < 15
+        if raised and not self.thumb_armed:
+            if self._release(now,"thumb_up",.10):
                 self.thumb_armed = True
-        elif thumb == "DOWN" and self.thumb_armed:
-            if self._release(now,"thumb_down"):
+                self.thumb_reference = thumb
+        elif pressed and self.thumb_armed:
+            if self._release(now,"thumb_down",.10):
                 lamp.on = not lamp.on
                 self.thumb_armed = False
                 self.previous = None
         else:
             self.release_since = self.release_kind = None
 
-        if yaw is None or thumb in ("MIDDLE","UNSEEN") or (thumb == "DOWN" and self.thumb_armed):
+        self.thumb_status = ("lift to arm" if not self.thumb_armed else "pressing" if pressed else "ready")
+        yaw = data["yaw"]
+        if yaw is None or (pressed and self.thumb_armed):
             self.previous = None
             return
         if self.previous is None or abs(angle_delta(yaw,self.previous)) > 65:
@@ -772,7 +791,7 @@ class Gesture:
             if len(overhead) == 1 and not any(side != toggle_arms[0] for side in raised):
                 key = (toggle_arms[0],TOGGLE_ALL)
         finger_keys = [(side,data["target"]) for side,data in finger_hands.items()
-                       if data["thumb"] == "UP" and data["target"] in lamps]
+                       if data["target"] in lamps]
         if key is None and len(finger_keys) == 1:
             key = finger_keys[0]
         elif not toggle_arms and not finger_keys and len(raised) == 1:
@@ -796,8 +815,12 @@ class Gesture:
             self.arm, self.locked = key
             self.last_seen = now
             if self.arm in finger_hands:
-                self.two_finger_lock = self.thumb_armed = True
-                self._update_two_finger_lock(now,finger_hands[self.arm],lamps)
+                self.two_finger_lock = True
+                data = finger_hands[self.arm]
+                thumb = data["thumb"]
+                if thumb is not None and thumb.raised:
+                    self.thumb_reference, self.thumb_armed = thumb, True
+                self._update_two_finger_lock(now,data,lamps)
                 return
             data = arms[self.arm]
             if self.locked != ALL_LAMPS:

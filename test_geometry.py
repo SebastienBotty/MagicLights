@@ -9,7 +9,7 @@ from geometry import (elbow_angle, target_for, Gesture, Lamp, hand_state,
                       camera_vertical, pointing_height_ok,
                       anatomical_rotation, torso_frame, rotation_step, hand_large_enough,
                       elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest,
-                      arm_posture, TOGGLE_ALL, toggle_hand_state, two_finger_thumb, palm_yaw)
+                      arm_posture, TOGGLE_ALL, toggle_hand_state, two_finger_thumb, palm_yaw, ThumbPose)
 from main import keep_global_arm, recover_partial_pose, retry_toggle_hand
 
 
@@ -225,11 +225,14 @@ class TwoFingerGestureTest(unittest.TestCase):
                 for yaw in range(0,360,45):
                     for pitch in (0,40,70):
                         moved = [rotate(rotate((mirror*x,y,z),"y",yaw),"x",pitch) for x,y,z in points]
-                        self.assertEqual(two_finger_thumb(moved),expected)
+                        pointing,thumb = two_finger_thumb(moved)
+                        self.assertTrue(pointing)
+                        self.assertEqual(thumb.raised,expected == "UP")
+                        self.assertLess(abs(thumb.spread-(.4 if expected == "UP" else -.85/3)),1e-8)
         points[4] = (float("nan"),0,0)
-        self.assertEqual(two_finger_thumb(points),"UNSEEN")
+        self.assertEqual(two_finger_thumb(points),(True,None))
         for fingers in ([1,0,0,0],[1,1,1,1],[0,0,0,1]):
-            self.assertIsNone(two_finger_thumb(hand_points(fingers)))
+            self.assertEqual(two_finger_thumb(hand_points(fingers)),(False,None))
 
     def test_lateral_angle_uses_horizontal_plane(self):
         points = hand_points([1,1,0,0])
@@ -246,7 +249,8 @@ class TwoFingerGestureTest(unittest.TestCase):
         self.lamps = {"L1":Lamp(),"L2":Lamp()}
 
     def update(self, now, thumb="UP", yaw=0, target="L1"):
-        observation = {"fingers:Left":dict(target=target,thumb=thumb,yaw=yaw)} if thumb else {}
+        poses = {"UP":ThumbPose(.4,.51,180),"DOWN":ThumbPose(-.28,.2,110),"UNSEEN":None}
+        observation = {"fingers:Left":dict(target=target,thumb=poses.get(thumb,thumb),yaw=yaw)} if thumb else {}
         self.g.update(now,{},self.lamps,observation)
 
     def lock(self):
@@ -259,7 +263,7 @@ class TwoFingerGestureTest(unittest.TestCase):
     def test_thumb_debounces_rearms_and_keeps_target(self):
         self.lock()
         self.update(.45,"DOWN",target="L2")
-        self.update(.6,"DOWN")
+        self.update(.52,"DOWN")
         self.assertFalse(self.lamps["L1"].on)
         self.update(.66,"DOWN")
         self.update(.9,"DOWN")
@@ -270,6 +274,32 @@ class TwoFingerGestureTest(unittest.TestCase):
         self.update(1.3,"DOWN")
         self.update(1.51,"DOWN")
         self.assertFalse(self.lamps["L1"].on)
+
+    def test_partial_thumb_press_toggles(self):
+        self.lock()
+        points = hand_points([1,1,0,0])
+        points[2:5] = [(-.3,-.4,0),(-.85,-.35,0),(-.69,.2,0)]
+        pointing,thumb = two_finger_thumb(points)
+        self.assertTrue(pointing)
+        self.assertGreater(thumb.spread,.10)
+        self.update(.45,thumb)
+        self.update(.58,thumb)
+        self.assertTrue(self.lamps["L1"].on)
+
+    def test_selects_without_thumb_and_then_arms_on_lift(self):
+        self.update(0,"UNSEEN")
+        self.update(.4,"UNSEEN")
+        self.assertEqual(self.g.locked,"L1")
+        self.assertEqual(self.g.thumb_status,"not seen")
+        self.update(.5,"DOWN")
+        self.update(.62,"DOWN")
+        self.assertFalse(self.lamps["L1"].on)
+        self.update(.7)
+        self.update(.81)
+        self.assertEqual(self.g.thumb_status,"ready")
+        self.update(.9,"DOWN")
+        self.update(1.02,"DOWN")
+        self.assertTrue(self.lamps["L1"].on)
 
     def test_swing_dims_locked_lamp_and_tracking_loss_disarms_thumb(self):
         self.lock()
