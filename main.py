@@ -484,13 +484,13 @@ def run(args):
                         if gesture.two_finger_lock and key != gesture.arm:
                             continue
                         holding = gesture.two_finger_lock
-                        pointing,thumb = two_finger_thumb(world,holding=holding)
+                        pointing,thumb = two_finger_thumb(world,pixels=pixels,holding=holding)
                         source = "frame"
                         if pointing or holding or not hand_large_enough(pixels,args.min_hand_pixels):
                             crop = wrist_crop_hand(rgb,tuple(map(int,pixels[0])),
                                                    3*distance(pixels[0],pixels[9]),detect_crop,hand_pixels=pixels)
                             if crop is not None and hand_large_enough(crop[0],8):
-                                recovered_pointing,recovered_thumb = two_finger_thumb(crop[1],holding=holding)
+                                recovered_pointing,recovered_thumb = two_finger_thumb(crop[1],pixels=crop[0],holding=holding)
                                 if pointing and recovered_thumb is None:
                                     recovered_thumb = measure_thumb(crop[1])
                                 keep_frame = holding and gesture.thumb_armed and gesture.thumb_source == "frame" and thumb is not None

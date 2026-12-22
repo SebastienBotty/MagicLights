@@ -106,27 +106,47 @@ class ThumbPose:
                 or (self.spread >= .16 and self.clearance >= .43 and self.bend >= 110))
 
 
-def two_finger_thumb(points, *, holding=False):
-    """Detect the two-finger pose and measure the thumb relative to the palm."""
+def _two_fingers_in_depth(points, holding):
     if len(points) != 21 or not all(isfinite(x) for i in (0,*range(5,21)) for x in points[i]):
-        return False,None
+        return False
     directions = []
     for base in (5,9,13,17):
         a,b,c,d = points[base:base+4]
         pip, dip = _joint_angle(a,b,c), _joint_angle(b,c,d)
         if pip is None or dip is None:
-            return False,None
+            return False
         if base < 13:
             axis = _unit(_sub(d,a))
             if axis is None or pip < (135 if holding else 145) or dip < (120 if holding else 130):
-                return False,None
+                return False
             directions.append(axis)
         elif pip > 128 and dip > 115:
-            return False,None
-    if _dot(*directions) < .80:
-        return False,None
+            return False
+    return _dot(*directions) >= .80
 
-    return True,measure_thumb(points)
+
+def _two_fingers_in_image(pixels):
+    if not hand_large_enough(pixels,8):
+        return False
+    reach = max(distance(pixels[0],pixels[i]) for i in (5,9,13,17))
+    directions, lengths = [], []
+    for i in (5,9):
+        a,b,c,d = pixels[i:i+4]
+        length = distance(a,d)
+        if length < max(6,.55*reach,.87*(distance(a,b)+distance(b,c)+distance(c,d))):
+            return False
+        lengths.append(length)
+        directions.append(_unit(_sub(d,a)))
+    if _dot(*directions) < .90:
+        return False
+    forward = directions[0]
+    return all(_dot(_sub(pixels[i+3],pixels[i]),forward) < .50*min(lengths) for i in (13,17))
+
+
+def two_finger_thumb(points, *, pixels=None, holding=False):
+    """Keep the pointing pose when its image is clear and estimated depth is noisy."""
+    pointing = _two_fingers_in_depth(points,holding) or (pixels is not None and _two_fingers_in_image(pixels))
+    return pointing,measure_thumb(points) if pointing else None
 
 
 def measure_thumb(points):

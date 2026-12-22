@@ -216,6 +216,29 @@ class AnatomicalTest(unittest.TestCase):
 
 
 class TwoFingerGestureTest(unittest.TestCase):
+    def test_projected_two_finger_pose_can_aim_when_depth_angles_disagree(self):
+        # Approximate the visible hand pose without keeping the webcam image as a fixture.
+        pixels = [(559,542),(540,507),(519,476),(500,451),(498,427),
+                  (484,491),(442,490),(420,491),(401,493),
+                  (477,514),(437,509),(409,508),(387,508),
+                  (474,535),(450,530),(462,527),(469,534),
+                  (480,553),(468,548),(469,546),(481,545)]
+        world = [(x,y,45 if i in (6,10) else 0) for i,(x,y) in enumerate(pixels)]
+        self.assertEqual(two_finger_thumb(world),(False,None))
+        pointing,thumb = two_finger_thumb(world,pixels=pixels)
+        self.assertTrue(pointing)
+        self.assertIsNotNone(thumb)
+        base = tuple((a+b)/2 for a,b in zip(pixels[5],pixels[9]))
+        tip = tuple((a+b)/2 for a,b in zip(pixels[8],pixels[12]))
+        target = target_for(base,tip,{"L1":(230,517),"L2":(655,478)})
+        self.assertEqual(target,"L1")
+        self.update(0,thumb=thumb,target=target)
+        self.update(.4,thumb=thumb,target=target)
+        self.assertEqual(self.g.locked,"L1")
+        open_hand = pixels.copy()
+        open_hand[14:17] = [(446,532),(421,532),(399,532)]
+        self.assertEqual(two_finger_thumb(world,pixels=open_hand),(False,None))
+
     def test_thumb_position_survives_mirror_yaw_and_camera_tilt(self):
         points = hand_points([1,1,0,0])
         points[2:5] = [(-.3,-.4,0),(-.9,-.35,0),(-1.5,-.3,0)]
