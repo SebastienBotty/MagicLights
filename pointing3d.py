@@ -217,6 +217,31 @@ class Room:
             return None
         return self.rays((base,tip))*depths[:,None]
 
+    def two_finger_ray(self, pixels, hand_world, wrist=None):
+        """Place the hand's 3D pointing ray in the camera coordinate system."""
+        hand = np.asarray(hand_world)
+        if wrist is None:
+            palm = [0,5,9,13,17]
+            rays = self.rays(np.asarray(pixels)[palm])
+            offsets = hand[palm[1:]]-hand[0]
+            spread = rays[1:,:2]-rays[0,:2]
+            scale = np.sum(spread**2)
+            if scale < 1e-8:
+                return None
+            measured = offsets[:,:2]-rays[1:,:2]*offsets[:,2:]
+            depth = np.sum(spread*measured)/scale
+            error = np.linalg.norm(depth*spread-measured,axis=1)
+            if not np.isfinite(depth) or np.any(depth+offsets[:,2] <= 0) or depth <= 0:
+                return None
+            if np.median(error) > .3*np.linalg.norm(hand[5]-hand[17]):
+                return None  # The hand model and the pixel observations disagree about scale.
+            wrist = rays[0]*depth
+        base, tip = (hand[[5,9]].mean(axis=0),hand[[8,12]].mean(axis=0))
+        ray = np.asarray(wrist)+np.stack((base,tip))-hand[0]
+        if not np.isfinite(ray).all() or np.any(ray[:,2] <= 0):
+            return None
+        return ray
+
 
 def spatial_target(start, tip, targets, tolerance=DEFAULT_POINTING_TOLERANCE, margin=4.):
     """Return the unambiguous lamp lying ahead of a pointing ray in 3D."""

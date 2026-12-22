@@ -94,6 +94,20 @@ class RoomTest(unittest.TestCase):
         self.assertTrue(arm_points_away_from_rest((0,0,0),(.4,.25,.1),(0,-1,0)))
         self.assertFalse(arm_points_away_from_rest((0,0,0),(.04,.5,.1),(0,-1,0)))
 
+    def test_two_finger_ray_can_recover_wrist_depth_without_an_arm(self):
+        hand = np.zeros((21,3))
+        hand[[5,9,13,17]] = [(-.03,.01,.03),(-.01,0,.05),(.01,.01,.04),(.03,.02,.03)]
+        hand[[8,12]] = hand[[5,9]] + (0,0,.11)
+        for wrist in (np.array((.3,.2,2)),np.array((-.8,.5,6))):
+            pixels = self.room.project(hand+wrist)
+            ray = self.room.two_finger_ray(pixels,hand)
+            self.assertIsNotNone(ray)
+            np.testing.assert_allclose(ray,self.room.two_finger_ray(pixels,hand,wrist),atol=.001)
+            target = ray[1]+(0,0,1)
+            self.assertEqual(spatial_target(*ray,{"L1":target,"L2":target+(.6,0,0)}),"L1")
+        collapsed = np.tile(pixels[0],(21,1))
+        self.assertIsNone(self.room.two_finger_ray(collapsed,hand))
+
     def test_index_direction_uses_camera_depth_and_pixel_direction(self):
         hand = np.zeros((21,3))
         hand[5,2] = .02

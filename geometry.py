@@ -24,11 +24,11 @@ def elbow_angle(shoulder, elbow, wrist):
     return degrees(acos(max(-1.0, min(1.0, cosine))))
 
 
-def target_for(elbow, wrist, targets, tolerance=DEFAULT_POINTING_TOLERANCE, margin=4.0):
+def target_for(elbow, wrist, targets, tolerance=DEFAULT_POINTING_TOLERANCE, margin=4.0, min_span=15):
     """Compare projected rays in pixel coordinates. Ignore targets behind wrist.
     Return no target when two candidate angles are too similar."""
     dx, dy = wrist[0] - elbow[0], wrist[1] - elbow[1]
-    if hypot(dx, dy) < 15:
+    if hypot(dx, dy) < min_span:
         return None
     ranked = []
     for name, point in targets.items():
@@ -92,6 +92,52 @@ def hand_state(points):
     if fingers == ["straight","bent","bent","bent"]:
         return "POINTING"
     return "UNKNOWN"
+
+
+def two_finger_thumb(points):
+    """Return the thumb position if index and middle fingers are pointing together."""
+    if len(points) != 21 or not all(isfinite(x) for i in (0,*range(5,21)) for x in points[i]):
+        return None
+    directions = []
+    for base in (5,9,13,17):
+        a,b,c,d = points[base:base+4]
+        pip, dip = _joint_angle(a,b,c), _joint_angle(b,c,d)
+        if pip is None or dip is None:
+            return None
+        if base < 13:
+            axis = _unit(_sub(d,a))
+            if axis is None or pip < 145 or dip < 130:
+                return None
+            directions.append(axis)
+        elif pip > 128 and dip > 115:
+            return None
+    if _dot(*directions) < .80:
+        return None
+
+    mcp,ip,tip = points[2:5]
+    if not all(isfinite(x) for joint in (mcp,ip,tip) for x in joint):
+        return "UNSEEN"
+    bend = _joint_angle(mcp,ip,tip)
+    palm = _sub(points[5],points[17])
+    width = hypot(*palm)
+    thumb_length = hypot(*_sub(ip,mcp))+hypot(*_sub(tip,ip))
+    if bend is None or width < 1e-8 or thumb_length < .3*width:
+        return "UNSEEN"
+    spread = _dot(_sub(tip,mcp),palm)/width**2
+    if spread >= .30 and bend >= 135:
+        return "UP"
+    if spread <= .10:
+        return "DOWN"
+    return "MIDDLE"
+
+
+def palm_yaw(points, up):
+    axis = _unit(_sub(points[9],points[0]))
+    forward = _unit(_cross(up,(1.,0.,0.)))
+    if axis is None or forward is None:
+        return None
+    x,y = _dot(axis,_cross(forward,up)),_dot(axis,forward)
+    return degrees(atan2(x,y)) if hypot(x,y) >= .30 else None
 
 
 def global_hand_state(points):
@@ -432,6 +478,8 @@ class Gesture:
         self.previous = None
         self.open_since = None
         self.pointing_angle = None
+        self.two_finger_lock = False
+        self.thumb_armed = False
         self.pose_pointing_axis = None
         self.release_since = None
         self.release_kind = None
@@ -540,7 +588,52 @@ class Gesture:
             self.blocked_arm = side
             self.blocked_global = global_mode
 
-    def update(self, now, arms, lamps):
+    def _update_two_finger_lock(self, now, data, lamps):
+        lamp = lamps.get(self.locked)
+        if lamp is None or now-self.last_seen >= self.loss:
+            self.reset()
+            return
+        if data is None:
+            self.paused = True
+            self.previous = None
+            self.thumb_armed = False
+            self.release_since = self.release_kind = None
+            return
+
+        self.last_seen, self.paused = now, False
+        thumb, yaw = data["thumb"],data["yaw"]
+        if thumb == "UNSEEN":
+            self.thumb_armed = False
+        if thumb == "UP" and not self.thumb_armed:
+            if self._release(now,"thumb_up"):
+                self.thumb_armed = True
+        elif thumb == "DOWN" and self.thumb_armed:
+            if self._release(now,"thumb_down"):
+                lamp.on = not lamp.on
+                self.thumb_armed = False
+                self.previous = None
+        else:
+            self.release_since = self.release_kind = None
+
+        if yaw is None or thumb in ("MIDDLE","UNSEEN") or (thumb == "DOWN" and self.thumb_armed):
+            self.previous = None
+            return
+        if self.previous is None or abs(angle_delta(yaw,self.previous)) > 65:
+            self.previous = self.rotation = yaw
+            self.filtered = 0.
+            self.initial[self.locked] = lamp.brightness
+            return
+        self.previous = yaw
+        shift = angle_delta(yaw,self.rotation)*self.sensitivity
+        self.filtered += .35 * (shift-self.filtered)
+        delta = max(0,abs(self.filtered)-5) * (1 if self.filtered >= 0 else -1)
+        lamp.brightness = max(1,min(100,round(self.initial[self.locked]+delta)))
+
+    def update(self, now, arms, lamps, finger_hands=None):
+        finger_hands = finger_hands or {}
+        if self.two_finger_lock:
+            self._update_two_finger_lock(now,finger_hands.get(self.arm),lamps)
+            return
         if self.blocked:
             if self.rearm_at is not None:
                 if now >= self.rearm_at:
@@ -678,9 +771,13 @@ class Gesture:
             # Only a second tracked arm in a global pose makes the gesture ambiguous.
             if len(overhead) == 1 and not any(side != toggle_arms[0] for side in raised):
                 key = (toggle_arms[0],TOGGLE_ALL)
-        elif len(raised) == 1:
+        finger_keys = [(side,data["target"]) for side,data in finger_hands.items()
+                       if data["thumb"] == "UP" and data["target"] in lamps]
+        if key is None and len(finger_keys) == 1:
+            key = finger_keys[0]
+        elif not toggle_arms and not finger_keys and len(raised) == 1:
             key = (raised[0],ALL_LAMPS)
-        if key is None:
+        if key is None and not finger_keys:
             global_pose = any(data.get("toggle_pose") or data.get("global_eligible") for data in arms.values())
             viable = [(side,data["target"]) for side,data in arms.items()
                       if data["eligible"] and data["target"] in lamps
@@ -698,6 +795,10 @@ class Gesture:
         if key and now - self.since >= hold:
             self.arm, self.locked = key
             self.last_seen = now
+            if self.arm in finger_hands:
+                self.two_finger_lock = self.thumb_armed = True
+                self._update_two_finger_lock(now,finger_hands[self.arm],lamps)
+                return
             data = arms[self.arm]
             if self.locked != ALL_LAMPS:
                 self.pointing_angle = data["angle"]

@@ -9,7 +9,8 @@ from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, TOGGLE_HANDS, DEFAUL
                       arm_posture, arm_points_away_from_rest, camera_vertical,
                       overhead_arm, head_top_height, pointing_height_ok, distance, elbow_angle, target_for, DEFAULT_POINTING_TOLERANCE,
                       hand_state, toggle_observation, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
-                      anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough)
+                      anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough,
+                      two_finger_thumb, palm_yaw)
 
 ROOT = Path(__file__).resolve().parent
 MODEL = ROOT / "pose_landmarker_lite.task"
@@ -67,7 +68,7 @@ def lamp_labels(room):
     return positions,set(outside)
 
 
-def retry_toggle_hand(rgb, wrist, forearm_span, detect, minimum):
+def wrist_crop_hand(rgb, wrist, forearm_span, detect):
     import cv2
 
     height,width = rgb.shape[:2]
@@ -86,7 +87,12 @@ def retry_toggle_hand(rgb, wrist, forearm_span, detect, minimum):
     if not pixels or distance(wrist,pixels[0]) > max(8,.45*radius):
         return None
     world = [(p.x,p.y,p.z) for p in result.hand_world_landmarks[0]]
-    return toggle_observation(pixels,world,minimum)
+    return pixels,world
+
+
+def retry_toggle_hand(rgb, wrist, forearm_span, detect, minimum):
+    hand = wrist_crop_hand(rgb,wrist,forearm_span,detect)
+    return toggle_observation(*hand,minimum) if hand is not None else None
 
 
 def visible_landmark(point, confidence):
@@ -461,12 +467,54 @@ def run(args):
                     dim_in_camera = False
                 had_body_frame = has_body_frame
                 matches = match_hands(wrists, [p[0] for p in hand_pixels])
+                finger_hands = {}
+                finger_indices = set()
+                if lamps and not gesture.blocked and (gesture.locked is None or gesture.two_finger_lock):
+                    hand_labels = [h[0].category_name if h else None for h in hand_result.handedness]
+                    sides = {i:side for side,i in matches.items()}
+                    for i,(pixels,world,hand_label) in enumerate(zip(hand_pixels,hand_world,hand_labels)):
+                        if not hand_label or hand_labels.count(hand_label) != 1 or not hand_large_enough(pixels,8):
+                            continue
+                        key = f"fingers:{hand_label}"
+                        if gesture.two_finger_lock and key != gesture.arm:
+                            continue
+                        thumb = two_finger_thumb(world)
+                        if (thumb == "UNSEEN" or key == gesture.arm and thumb is None
+                                or not hand_large_enough(pixels,args.min_hand_pixels)):
+                            crop = wrist_crop_hand(rgb,tuple(map(int,pixels[0])),
+                                                   3*distance(pixels[0],pixels[9]),detect_crop)
+                            if crop is not None and hand_large_enough(crop[0],8):
+                                recovered_thumb = two_finger_thumb(crop[1])
+                                if recovered_thumb not in (None,"UNSEEN"):
+                                    (pixels,world),thumb = crop,recovered_thumb
+                        if thumb is None:
+                            continue
+                        finger_indices.add(i)
+                        if (distance(pixels[2],pixels[4]) < 2 or
+                                any(not (0 <= x < w and 0 <= y < h) for x,y in pixels[2:5])):
+                            thumb = "UNSEEN"
+                        base = tuple((a+b)/2 for a,b in zip(pixels[5],pixels[9]))
+                        tip = tuple((a+b)/2 for a,b in zip(pixels[8],pixels[12]))
+                        name = gesture.locked if gesture.two_finger_lock else None
+                        if name is None and room:
+                            camera_arm = camera_arms.get(sides.get(i))
+                            ray = room.two_finger_ray(pixels,world,camera_arm[2] if camera_arm is not None else None)
+                            if ray is not None:
+                                name = spatial_target(*ray,spatial_lamps,args.tolerance)
+                        elif name is None:
+                            name = target_for(base,tip,points,args.tolerance,min_span=6)
+                        finger_hands[key] = dict(target=name,thumb=thumb,yaw=palm_yaw(world,camera_up))
+                        color = (80,230,80) if name else (60,180,255)
+                        cv2.line(frame,tuple(map(int,base)),tuple(map(int,tip)),color,2,cv2.LINE_AA)
+                        label(frame,f"TWO FINGERS | {name or 'aim'}",tip[0]+5,tip[1]-8,color)
                 for side, i in matches.items():
                     if i >= len(hand_world):
                         continue
                     p = hand_pixels[i]
                     if arms[side]["toggle_sustain"]:
                         arms[side]["toggle_hand"] = toggle_observation(p,hand_world[i],args.min_hand_pixels)
+                    if i in finger_indices:
+                        arms[side].update(eligible=False,global_eligible=False)
                     if not hand_large_enough(p,args.min_hand_pixels):
                         if not arms[side]["toggle_sustain"]:
                             label(frame,"HAND TOO SMALL",p[0][0]+5,p[0][1]+18)
@@ -531,7 +579,7 @@ def run(args):
                                   "UNKNOWN":"ALL: hand uncertain"}.get(hand,"ALL: show fist or shaka")
                     label(frame,hand_label,x+5,y+18,(255,200,80))
                 if pending_lamp is None and not placing_coordinates:
-                    gesture.update(now,arms,lamps)
+                    gesture.update(now,arms,lamps,finger_hands)
                 active_arm = gesture.global_tracking_arm
                 if active_arm in matches or (active_arm in arms and arms[active_arm].get("toggle_hand") in TOGGLE_HANDS):
                     last_global_wrist,last_global_seen = wrists[active_arm][0],now
@@ -553,7 +601,9 @@ def run(args):
                 elif gesture.global_committed:
                     status = "ALL SAVED - rearming"
                 elif gesture.paused:
-                    status = f"PAUSED {gesture.locked} - show hand and arm"
+                    status = f"PAUSED {gesture.locked} - show {'hand' if gesture.two_finger_lock else 'hand and arm'}"
+                elif gesture.two_finger_lock:
+                    status = f"LOCK {gesture.locked} | thumb: ON/OFF | swing wrist: dim"
                 elif gesture.adjusting:
                     if gesture.locked == ALL_LAMPS:
                         levels = [lamps[n].brightness for n in gesture.initial if n in lamps]
@@ -586,8 +636,7 @@ def run(args):
                     else:
                         status = f"Distance from camera (m): {distance_text}_ | Enter: save | Esc: cancel"
                 elif room and lamps and camera_pose is None and not (gesture.blocked or gesture.locked or gesture.candidate):
-                    status = ("Partial arm tracking | Global gestures available" if recovered_arms
-                              else "3D pointing: show more of the upper body")
+                    status = "3D pointing: aim with two fingers or show more of the upper body"
                 if room_notice and not (gesture.blocked or gesture.locked or gesture.candidate):
                     status = room_notice
                 if room_error:

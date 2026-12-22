@@ -8,7 +8,8 @@ from geometry import (elbow_angle, target_for, Gesture, Lamp, hand_state,
                       dial_angle, axial_angle, angle_delta, match_hands,
                       camera_vertical, pointing_height_ok,
                       anatomical_rotation, torso_frame, rotation_step, hand_large_enough,
-                      elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest, arm_posture, TOGGLE_ALL, toggle_hand_state)
+                      elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest,
+                      arm_posture, TOGGLE_ALL, toggle_hand_state, two_finger_thumb, palm_yaw)
 from main import keep_global_arm, recover_partial_pose, retry_toggle_hand
 
 
@@ -212,6 +213,86 @@ class AnatomicalTest(unittest.TestCase):
     def test_elbow_3d_foreshortened(self):
         self.assertAlmostEqual(elbow_angle_3d((0,0,0),(0,0,.2),(0,0,.4)),180)
 
+
+
+class TwoFingerGestureTest(unittest.TestCase):
+    def test_thumb_position_survives_mirror_yaw_and_camera_tilt(self):
+        points = hand_points([1,1,0,0])
+        points[2:5] = [(-.3,-.4,0),(-.9,-.35,0),(-1.5,-.3,0)]
+        for expected,tip in (("UP",points[4]),("DOWN",(.55,-.2,0))):
+            points[4] = tip
+            for mirror in (-1,1):
+                for yaw in range(0,360,45):
+                    for pitch in (0,40,70):
+                        moved = [rotate(rotate((mirror*x,y,z),"y",yaw),"x",pitch) for x,y,z in points]
+                        self.assertEqual(two_finger_thumb(moved),expected)
+        points[4] = (float("nan"),0,0)
+        self.assertEqual(two_finger_thumb(points),"UNSEEN")
+        for fingers in ([1,0,0,0],[1,1,1,1],[0,0,0,1]):
+            self.assertIsNone(two_finger_thumb(hand_points(fingers)))
+
+    def test_lateral_angle_uses_horizontal_plane(self):
+        points = hand_points([1,1,0,0])
+        points[0] = (1,0,-1)
+        for tilt in (0,50,80):
+            up = rotate((0,-1,0),"x",tilt)
+            moved = [rotate(rotate(point,"y",35),"x",tilt) for point in points]
+            self.assertAlmostEqual(abs(palm_yaw(moved,up)),35)
+        points[0] = (1,1,0)
+        self.assertIsNone(palm_yaw(points,(0,-1,0)))
+
+    def setUp(self):
+        self.g = Gesture()
+        self.lamps = {"L1":Lamp(),"L2":Lamp()}
+
+    def update(self, now, thumb="UP", yaw=0, target="L1"):
+        observation = {"fingers:Left":dict(target=target,thumb=thumb,yaw=yaw)} if thumb else {}
+        self.g.update(now,{},self.lamps,observation)
+
+    def lock(self):
+        self.update(0)
+        self.update(.399)
+        self.assertIsNone(self.g.locked)
+        self.update(.4)
+        self.assertEqual(self.g.locked,"L1")
+
+    def test_thumb_debounces_rearms_and_keeps_target(self):
+        self.lock()
+        self.update(.45,"DOWN",target="L2")
+        self.update(.6,"DOWN")
+        self.assertFalse(self.lamps["L1"].on)
+        self.update(.66,"DOWN")
+        self.update(.9,"DOWN")
+        self.assertTrue(self.lamps["L1"].on)
+        self.assertFalse(self.lamps["L2"].on)
+        self.update(1.)
+        self.update(1.21)
+        self.update(1.3,"DOWN")
+        self.update(1.51,"DOWN")
+        self.assertFalse(self.lamps["L1"].on)
+
+    def test_swing_dims_locked_lamp_and_tracking_loss_disarms_thumb(self):
+        self.lock()
+        start = self.lamps["L1"].brightness
+        self.update(.45,yaw=3)
+        self.assertEqual(self.lamps["L1"].brightness,start)
+        self.update(.5,yaw=30,target="L2")
+        self.update(.55,yaw=30,target=None)
+        self.assertGreater(self.lamps["L1"].brightness,start)
+        self.assertEqual(self.lamps["L2"].brightness,start)
+        self.assertFalse(self.lamps["L1"].on)
+        self.update(.6,"UNSEEN")
+        self.update(.65,"DOWN")
+        self.update(.9,"DOWN")
+        self.assertFalse(self.lamps["L1"].on)
+        self.update(1.5,None)
+        self.assertIsNone(self.g.locked)
+
+    def test_two_pointing_hands_do_not_lock(self):
+        hands = {f"fingers:{side}":dict(target="L1",thumb="UP",yaw=0) for side in ("Left","Right")}
+        self.g.update(0,{},self.lamps,hands)
+        self.g.update(.5,{},self.lamps,hands)
+        self.assertIsNone(self.g.locked)
 
 
 class GestureTest(unittest.TestCase):
