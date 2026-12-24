@@ -166,10 +166,12 @@ def global_hand_state(points):
         dip = _joint_angle(points[m+1],points[m+2],points[m+3])
         if pip is None or dip is None:
             return "UNKNOWN"
-        if pip <= 120 or dip <= 110:
+        chain = sum(hypot(*_sub(points[i+1],points[i])) for i in range(m,m+3))
+        compactness = hypot(*_sub(points[m+3],points[m]))/chain
+        if pip <= 120 or dip <= 110 or (m == 17 and compactness <= .78):
             bent += 1
             pinky_bent = m == 17
-        elif pip >= 145 and dip >= 130:
+        elif pip >= 135 and dip >= 120 and compactness >= .90:
             extended += 1
     if bent == 4:
         return "CLOSED_FIST"
@@ -506,6 +508,7 @@ class Gesture:
         self.rotation = 0.
         self.filtered = 0.
         self.previous = None
+        self.global_rotation_source = None
         self.two_finger_lock = False
         self.thumb_armed = False
         self.thumb_rearm_at = 0.
@@ -584,6 +587,7 @@ class Gesture:
         self.adjusting = True
         self.initial = {name: lamp.brightness for name,lamp in lamps.items()}
         self.previous = data["rotation"]
+        self.global_rotation_source = data.get("rotation_source")
 
     def _commit_global(self, now):
         # Freeze the current levels and discard pending rotation during the cooldown.
@@ -710,6 +714,11 @@ class Gesture:
             self.last_seen = now
             self.paused = False
             self.release_kind = self.release_since = None
+            source = data.get("rotation_source")
+            if source != self.global_rotation_source:
+                self.global_rotation_source = source
+                self.previous = None
+                self.rotation = self.filtered
             if self.previous is None:
                 self.previous = rotation
                 return

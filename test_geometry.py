@@ -11,7 +11,7 @@ from geometry import (elbow_angle, target_for, Gesture, Lamp,
                       elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest,
                       arm_posture, arm_lifted, upper_arm_horizontal, TOGGLE_ALL, toggle_hand_state,
                       two_finger_thumb, palm_yaw, ThumbPose)
-from main import keep_global_arm, recover_partial_pose, retry_toggle_hand, wrist_crop_hand
+from main import keep_global_arm, recover_partial_pose, retry_global_hand, retry_toggle_hand, wrist_crop_hand
 
 
 def arm(angle=170, target="L1", rotation=0., hand="POINTING"):
@@ -527,6 +527,43 @@ class GlobalGestureTest(unittest.TestCase):
         points = hand_points([1,1,0,1])
         points[2:5] = folded_thumb
         self.assertEqual(global_hand_state(points),"NOT_FIST")
+
+    def test_three_fingers_survive_a_noisy_joint_in_profile(self):
+        points = hand_points([1,1,1,0])
+        points[2:5] = [(-.35,-.65,0),(-.28,-.15,0),(.30,-.45,0)]
+        incline = math.radians(40)
+        points[7] = (0,1+math.cos(incline),math.sin(incline))
+        points[8] = (0,1+2*math.cos(incline),2*math.sin(incline))
+        world = [rotate(point,"y",90) for point in points]
+        self.assertEqual(global_hand_state(world),"THREE_FINGERS")
+
+    def test_global_crop_recovers_three_fingers_and_checks_wrist_position(self):
+        frame = np.zeros((120,160,3),dtype=np.uint8)
+        points = hand_points([1,1,1,0])
+        points[2:5] = [(-.35,-.65,0),(-.28,-.15,0),(.30,-.45,0)]
+        world = [SimpleNamespace(x=x,y=y,z=z) for x,y,z in points]
+
+        def detect(offset):
+            landmarks = [SimpleNamespace(x=.5+offset,y=.5) for _ in points]
+            landmarks[5].x -= .17
+            landmarks[17].x += .17
+            return lambda image: SimpleNamespace(hand_landmarks=[landmarks], hand_world_landmarks=[world])
+
+        result = retry_global_hand(frame,(80,60),30,detect(0),16)
+        self.assertEqual(result[2],"THREE_FINGERS")
+        self.assertIsNone(retry_global_hand(frame,(80,60),30,detect(.35),16))
+
+    def test_switching_global_rotation_source_keeps_current_brightness(self):
+        self.start()
+        self.update(.6,rotation=35)
+        initial = self.lamps["L1"].brightness
+        data = global_arm(rotation=-15)
+        data["right"]["rotation_source"] = "crop"
+        self.g.update(.7,data,self.lamps)
+        self.assertEqual(self.lamps["L1"].brightness,initial)
+        data["right"]["rotation"] = 20
+        self.g.update(.8,data,self.lamps)
+        self.assertGreater(self.lamps["L1"].brightness,initial)
 
     def test_upper_arm_threshold_is_relative_to_floor_across_camera_angles(self):
         for pitch in (0,35,70):

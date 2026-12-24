@@ -100,6 +100,16 @@ def retry_toggle_hand(rgb, wrist, forearm_span, detect, minimum):
     return toggle_observation(*hand,minimum) if hand is not None else None
 
 
+def retry_global_hand(rgb, wrist, forearm_span, detect, minimum, pixels=None):
+    hand = wrist_crop_hand(rgb,wrist,forearm_span,detect,hand_pixels=pixels)
+    if hand is None or not hand_large_enough(hand[0],max(8,.7*minimum)):
+        return None
+    state = global_hand_state(hand[1])
+    if state in ("THREE_FINGERS","CLOSED_FIST"):
+        return (*hand,state)
+    return None
+
+
 def visible_landmark(point, confidence):
     return (point.visibility is not None and point.visibility >= confidence
             and 0 <= point.x <= 1 and 0 <= point.y <= 1)
@@ -300,8 +310,11 @@ def run(args):
                 recovered_arms = set()
                 pose_confidence = args.confidence
                 matched_arms = pose_arms_near_hands(result,observed_hands,w,h,args.confidence) if observed_hands else set()
+                partial_confidence = min(args.confidence,.38)
+                loose_arms = (pose_arms_near_hands(result,observed_hands,w,h,partial_confidence)
+                              if observed_hands and not matched_arms else set())
+                matched_arms |= loose_arms
                 if observed_hands and not matched_arms:
-                    partial_confidence = min(args.confidence,.38)
                     recovered,recovered_arms = recover_partial_pose(rgb,observed_hands,partial_confidence,detect_partial)
                     if recovered is not None:
                         result,pose_confidence = recovered,partial_confidence
@@ -310,7 +323,7 @@ def run(args):
                 if expected_arm is None:
                     global_used_partial = False
                     last_global_wrist = last_global_seen = None
-                global_used_partial = global_used_partial or bool(recovered_arms)
+                global_used_partial = global_used_partial or bool(recovered_arms or loose_arms)
                 if (global_used_partial and last_global_seen is not None and now-last_global_seen <= gesture.loss
                         and keep_global_arm(result,matched_arms,expected_arm,last_global_wrist,w,h)):
                     if recovered_arms:
@@ -399,7 +412,8 @@ def run(args):
                         active = (gesture.locked is not None and gesture.arm == side
                                   or gesture.blocked and gesture.blocked_arm == side
                                   or gesture.candidate == (side,TOGGLE_ALL))
-                        wrist_conf = min(pose_confidence,.45) if active else pose_confidence
+                        wrist_conf = (partial_confidence if side in matched_arms else
+                                      min(pose_confidence,.45) if active else pose_confidence)
                         if not all(visible(i,wrist_conf) for i in (e,r)):
                             continue
                         elbow, wrist = px(e),px(r)
@@ -509,36 +523,45 @@ def run(args):
                         color = (80,230,80) if name else (60,180,255)
                         cv2.line(frame,tuple(map(int,base)),tuple(map(int,tip)),color,2,cv2.LINE_AA)
                         label(frame,f"TWO FINGERS | {name or 'aim'}",tip[0]+5,tip[1]-8,color)
-                for side, i in matches.items():
-                    if i >= len(hand_world):
-                        continue
-                    p = hand_pixels[i]
-                    if arms[side]["toggle_sustain"]:
-                        arms[side]["toggle_hand"] = toggle_observation(p,hand_world[i],args.min_hand_pixels)
+                cropped_global_arms = set()
+                for side,data in arms.items():
+                    i = matches.get(side)
+                    p, world = (hand_pixels[i],hand_world[i]) if i is not None and i < len(hand_world) else (None,None)
+                    if p is not None and data["toggle_sustain"]:
+                        data["toggle_hand"] = toggle_observation(p,world,args.min_hand_pixels)
                     if i in finger_indices:
-                        arms[side]["global_eligible"] = False
-                    if not hand_large_enough(p,args.min_hand_pixels):
-                        if not arms[side]["toggle_sustain"]:
+                        data["global_eligible"] = False
+                    global_dim = gesture.locked == ALL_LAMPS and gesture.arm == side
+                    global_arm = (global_dim or gesture.locked is None and data["global_eligible"]
+                                  or gesture.blocked_global and gesture.blocked_arm == side)
+                    usable_size = p is not None and hand_large_enough(p,args.min_hand_pixels)
+                    state = global_hand_state(world) if global_arm and usable_size else None
+                    source = "frame"
+                    if (lamps and not gesture.blocked and (global_dim or global_arm and data["global_level"])
+                            and (state not in ("THREE_FINGERS","CLOSED_FIST")
+                                 or global_dim and gesture.global_rotation_source == "crop" and state != "CLOSED_FIST")):
+                        retry = retry_global_hand(rgb,wrists[side][0],data["forearm_span"],detect_crop,
+                                                  args.min_hand_pixels,pixels=p)
+                        if retry is not None and not (state == "THREE_FINGERS" and retry[2] == "CLOSED_FIST"):
+                            p,world,state = retry
+                            source,usable_size = "crop",True
+                            cropped_global_arms.add(side)
+                    if not usable_size:
+                        if p is not None and not data["toggle_sustain"]:
                             label(frame,"HAND TOO SMALL",p[0][0]+5,p[0][1]+18)
                         continue
-                    # In global mode, only distinguish a fist from a usable non-fist.
-                    global_arm = (gesture.locked == ALL_LAMPS and gesture.arm == side
-                                  or gesture.locked is None and arms[side]["global_eligible"]
-                                  or gesture.blocked_global and gesture.blocked_arm == side)
-                    state = global_hand_state(hand_world[i]) if global_arm else None
                     rotation = None
                     if global_arm and global_hand_usable(state) and not gesture.blocked:
                         if args.rotation_mode == "dial":
                             rotation = dial_angle(p)
                         elif args.rotation_mode == "axial":
-                            rotation = axial_angle(hand_world[i])
+                            rotation = axial_angle(world)
                         else:
                             _,e,r = ARMS[side]
-                            global_dim = gesture.locked == ALL_LAMPS and gesture.arm == side
                             if {e,r} <= finite_world and not dim_frame_changed:
                                 basis = None if global_dim and dim_in_camera else body
-                                rotation = anatomical_rotation(hand_world[i],pose_world[e],pose_world[r],basis)
-                    arms[side].update(hand=state, rotation=rotation)
+                                rotation = anatomical_rotation(world,pose_world[e],pose_world[r],basis)
+                    data.update(hand=state,rotation=rotation,rotation_source=source)
                     color = (220,100,255) if global_arm else (255,180,90)
                     for a,b in HAND_EDGES:
                         cv2.line(frame,tuple(map(int,p[a])),tuple(map(int,p[b])),color,2,cv2.LINE_AA)
@@ -579,7 +602,8 @@ def run(args):
                 if pending_lamp is None and not placing_coordinates:
                     gesture.update(now,arms,lamps,finger_hands,lifted_arms=lifted_arms)
                 active_arm = gesture.global_tracking_arm
-                if active_arm in matches or (active_arm in arms and arms[active_arm].get("toggle_hand") in TOGGLE_HANDS):
+                if (active_arm in matches or active_arm in cropped_global_arms
+                        or active_arm in arms and arms[active_arm].get("toggle_hand") in TOGGLE_HANDS):
                     last_global_wrist,last_global_seen = wrists[active_arm][0],now
                 for name,p in points.items():
                     lamp = lamps[name]
