@@ -84,7 +84,7 @@ def inspect(args):
     depth = np.load(args.directory/"depth.npy",allow_pickle=False,mmap_mode="r")
     if args.pixel is not None:
         return sample_depth(depth,*args.pixel,args.radius)
-    inspect_window(args.directory,depth,args.radius)
+    inspect_window(args.directory,depth,args.radius,metadata["depth"].get("visualization_percentiles_m"))
     return None
 
 

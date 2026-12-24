@@ -12,7 +12,7 @@ import cv2
 from depth_poc.acquisition import images, load_image
 from depth_poc.benchmark import depth_difference, peak_rss_bytes
 from depth_poc.model import MEAN, STD, estimate, preprocess, reproject_depth
-from depth_poc.outputs import inspect_window, sample_depth, write_image, write_results
+from depth_poc.outputs import inspect_window, sample_depth, write_results
 
 
 class DepthPocTest(unittest.TestCase):
@@ -63,8 +63,13 @@ class DepthPocTest(unittest.TestCase):
             self.assertAlmostEqual(stats["valid_fraction"],11/12)
             np.testing.assert_array_equal(depth,before)
             np.testing.assert_array_equal(np.load(output/"depth.npy",allow_pickle=False),before)
-            for name in ("depth.png","overlay.png","capture.jpg"):
-                self.assertEqual(load_image(output/name).shape,image.shape)
+            self.assertEqual(load_image(output/"capture.jpg").shape,image.shape)
+            for name in ("depth.png","overlay.png"):
+                visual = load_image(output/name)
+                self.assertGreater(visual.shape[1],image.shape[1])
+                expected = cv2.applyColorMap(np.array([[255],[0]],dtype=np.uint8),cv2.COLORMAP_TURBO)
+                np.testing.assert_array_equal(visual[38,18],expected[0,0])
+                np.testing.assert_array_equal(visual[-21,18],expected[1,0])
             np.testing.assert_array_equal(load_image(output/"overlay.png")[1,2],image[1,2])
             with self.assertRaises(FileExistsError):
                 write_results(output,image,depth)
@@ -83,17 +88,19 @@ class DepthPocTest(unittest.TestCase):
     def test_graphical_inspection_reports_click(self):
         depth = np.full((48,64),2.5,dtype=np.float32)
         with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp)
-            write_image(path/"capture.jpg",np.zeros((48,64,3),dtype=np.uint8))
+            path = Path(temp)/"inspection"
+            written = write_results(path,np.zeros((48,64,3),dtype=np.uint8),depth)
 
             def click(title, callback):
                 callback(cv2.EVENT_LBUTTONDOWN,10,15,0,None)
+                callback(cv2.EVENT_LBUTTONDOWN,80,40,0,None)
 
             with (patch.object(cv2,"namedWindow"),patch.object(cv2,"imshow"),
                   patch.object(cv2,"setMouseCallback",side_effect=click),patch.object(cv2,"destroyWindow"),
                   patch.object(cv2,"getWindowProperty",return_value=0),patch("sys.stdout",new_callable=StringIO) as stdout):
-                inspect_window(path,depth,2)
+                inspect_window(path,depth,2,written["visualization_percentiles_m"])
             self.assertIn('"x": 10, "y": 15, "depth_m": 2.5, "median_depth_m": 2.5',stdout.getvalue())
+            self.assertEqual(len(stdout.getvalue().splitlines()),1)
 
     def test_webcam_released_after_single_capture(self):
         frame = np.ones((5,7,3),dtype=np.uint8)

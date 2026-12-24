@@ -55,7 +55,7 @@ python -m depth_poc run --picamera2 0 --width 640 --size 196 --threads 2 --outpu
 python -m depth_poc inspect depth-runs/pi --pixel 320 240 --radius 2
 ```
 
-`--width` configure la capture, tandis que `--size` règle la résolution d'inférence. `--model` permet de placer le même export ailleurs. Le dossier de sortie doit être nouveau. Les coordonnées commencent à zéro, avec `X` vers la droite et `Y` vers le bas. La médiane utilise les pixels valides de la fenêtre carrée autour du point. Avec `--radius 2`, la fenêtre fait jusqu'à 5 × 5 pixels. Sur ordinateur, omettre `--pixel` pour ouvrir l'image et cliquer. `Q` ou Échap ferme la fenêtre.
+`--width` configure la capture, tandis que `--size` règle la résolution d'inférence. `--model` permet de placer le même export ailleurs. Le dossier de sortie doit être nouveau. Les coordonnées commencent à zéro, avec `X` vers la droite et `Y` vers le bas. La médiane utilise les pixels valides de la fenêtre carrée autour du point. Avec `--radius 2`, la fenêtre fait jusqu'à 5 × 5 pixels. Sur ordinateur, omettre `--pixel` pour ouvrir la superposition avec son échelle et cliquer sur l'image. `Q` ou Échap ferme la fenêtre.
 
 | Fichier | Contenu |
 | --- | --- |
@@ -65,7 +65,7 @@ python -m depth_poc inspect depth-runs/pi --pixel 320 240 --radius 2
 | `overlay.png` | Carte colorisée superposée à l'image source |
 | `metadata.json` | Identité et taille du modèle, convention de profondeur, résolutions largeur × hauteur, temps en secondes et pic mémoire résident en octets |
 
-Les percentiles servent uniquement à l'affichage. `depth.npy` conserve les estimations métriques après reprojection bilinéaire à la résolution d'origine.
+La barre `Z (m)` à droite indique la profondeur axiale estimée. Le bleu correspond aux zones proches et le rouge aux zones éloignées, selon la plage de cette capture. Les indications `<=` et `>=` marquent les valeurs regroupées aux extrémités. Les percentiles servent uniquement à l'affichage. `capture.jpg` et `depth.npy` gardent leur résolution d'origine. La barre agrandit uniquement les deux PNG.
 
 ## Benchmark et stabilité
 
