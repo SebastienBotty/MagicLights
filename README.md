@@ -4,6 +4,8 @@ Pointing Lights permet de sélectionner, d'allumer, d'éteindre et de régler la
 
 Le [simulateur 2D](#installation) place les lampes dans l'image. Le [mode calibré](#pointage-3d-dans-la-pièce) les place en 3D dans la pièce. Le contrôle des ampoules connectées fait partie des perspectives.
 
+Le [POC de profondeur monoculaire](depth_poc/README.md) fonctionne séparément. Il produit et mesure une carte de profondeur à partir d'une image, d'une webcam ou de Picamera2.
+
 ## Fonctionnalités
 
 ### Contrôle individuel à deux doigts

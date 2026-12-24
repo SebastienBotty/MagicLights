@@ -59,3 +59,8 @@ tmp/
 /room-manual.local.json
 /.moge-v2s-local.onnx
 /.moge-v2s-*.part
+
+# Local depth POC weights and outputs
+/.venv-depth-poc/
+/depth-models/
+/depth-runs/

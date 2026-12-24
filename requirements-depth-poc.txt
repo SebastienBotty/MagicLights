@@ -1,0 +1,4 @@
+numpy>=1.26,<2.3
+onnxruntime==1.26.0
+# Desktop only: install opencv-python==4.11.0.86 separately if needed.
+# On Raspberry Pi, use the system python3-opencv and Picamera2 packages.

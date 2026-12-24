@@ -1,0 +1,1 @@
+"""Standalone monocular depth experiment."""
