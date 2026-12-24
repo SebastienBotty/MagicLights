@@ -37,7 +37,7 @@ Si au moins une lampe est allumée, la commande globale éteint toutes les lampe
 | Poing fermé pendant le réglage ALL | Valider la luminosité globale |
 | Coude à 130° minimum + poing fermé ou shaka au-dessus de la tête pendant 0,5 s | Allumer ou éteindre toutes les lampes |
 
-Après une commande globale d'allumage ou d'extinction, la détection se réarme automatiquement après 5 secondes. Si le geste reste visible au-dessus de la tête, un nouveau maintien de 0,5 seconde peut alors déclencher la commande suivante.
+Après une commande globale d'allumage ou d'extinction, seule cette commande se réarme après **2 s**. Les commandes individuelles et le réglage de luminosité ALL restent disponibles pendant ce délai. Si le poing ou le shaka reste au-dessus de la tête, un nouveau maintien de 0,5 seconde peut alors déclencher la bascule suivante.
 
 ## Détection et stabilité
 

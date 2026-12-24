@@ -816,39 +816,51 @@ class ToggleAllTest(unittest.TestCase):
         self.toggle(side="left")
         self.assertTrue(all(l.on for l in self.lamps.values()))
 
-    def test_cooldown_does_not_repeat_or_dim_on_descent(self):
+    def test_global_dimming_remains_available_during_toggle_cooldown(self):
+        self.lamps["L1"].on = False
         self.toggle()
-        for i in range(10):
-            self.update(1+i*.15,hand="UNKNOWN" if i%2 else "CLOSED_FIST")
-        self.g.update(3.1,global_arm(),self.lamps)
-        self.g.update(4,global_arm(rotation=50),self.lamps)
-        self.assertFalse(any(l.on for l in self.lamps.values()))
-        self.assertEqual([l.brightness for l in self.lamps.values()],[25,60])
+        self.g.update(.625,global_arm(),self.lamps)
+        self.g.update(1.125,global_arm(),self.lamps)
+        self.assertEqual(self.g.locked,ALL_LAMPS)
+        self.g.update(1.25,global_arm(rotation=45),self.lamps)
+        self.assertGreater(self.lamps["L1"].brightness,25)
         self.assertTrue(self.g.toggle_committed)
-        self.update(4.1,overhead=False,rest=True)
-        self.update(4.35,overhead=False,rest=True)
-        self.assertTrue(self.g.blocked)
-        self.g.update(5.5,{},self.lamps)
-        self.assertFalse(self.g.blocked)
-        self.assertFalse(any(lamp.on for lamp in self.lamps.values()))
+        for time in (1.625,2.,2.5):
+            self.g.update(time,global_arm(rotation=45),self.lamps)
+        self.assertFalse(self.g.toggle_committed)
+        self.assertEqual(self.g.locked,ALL_LAMPS)
 
-    def test_five_second_cooldown_requires_a_new_hold(self):
+    def test_individual_toggle_remains_available_during_all_toggle_cooldown(self):
         self.toggle()
-        for i in range(50):
+        key = "fingers:Left"
+        raised = {key:dict(target="L1",thumb=ThumbPose(.4,.51,180),yaw=0)}
+        pressed = {key:dict(target="L1",thumb=ThumbPose(-.28,.2,110),yaw=0)}
+        self.g.update(.625,{},self.lamps,raised)
+        self.g.update(1.125,{},self.lamps,raised)
+        self.assertEqual(self.g.locked,"L1")
+        self.g.update(1.25,{},self.lamps,pressed)
+        self.g.update(1.375,{},self.lamps,pressed)
+        self.assertTrue(self.lamps["L1"].on)
+        self.assertFalse(self.lamps["L2"].on)
+        self.g.update(1.9,{},self.lamps)
+        self.assertIsNone(self.g.locked)
+        self.assertTrue(self.g.toggle_committed)
+
+    def test_two_second_cooldown_requires_a_new_hold(self):
+        self.toggle()
+        for i in range(20):
             self.update(.5+i*.1)
-        self.update(5.49)
-        self.assertTrue(self.g.blocked)
-        self.update(5.5)
-        self.assertFalse(self.g.blocked)
+        self.update(2.49)
+        self.assertTrue(self.g.toggle_committed)
         self.assertFalse(any(lamp.on for lamp in self.lamps.values()))
-        self.toggle(start=5.6)
+        self.toggle(start=2.5)
         self.assertTrue(all(lamp.on for lamp in self.lamps.values()))
 
     def test_opening_hand_does_not_shorten_cooldown(self):
         self.toggle()
         self.update(.6,hand="NOT_FIST")
         self.update(.9,hand="NOT_FIST")
-        self.assertTrue(self.g.blocked)
+        self.assertTrue(self.g.toggle_committed)
 
     def test_both_arms_ambiguous_and_empty_group(self):
         for i,state in enumerate(("OPEN_HAND","CLOSED_FIST","UNKNOWN","CLOSED_FIST")):
@@ -992,11 +1004,10 @@ class ToggleAllTest(unittest.TestCase):
     def test_shaka_toggles_all_after_hold(self):
         self.toggle(hand="SHAKA")
         self.assertFalse(any(lamp.on for lamp in self.lamps.values()))
-        self.update(5.49,hand="SHAKA")
-        self.assertTrue(self.g.blocked)
-        self.update(5.5,hand="SHAKA")
+        self.update(2.49,hand="SHAKA")
+        self.assertTrue(self.g.toggle_committed)
         self.assertFalse(any(lamp.on for lamp in self.lamps.values()))
-        self.toggle(start=5.6,hand="SHAKA")
+        self.toggle(start=2.5,hand="SHAKA")
         self.assertTrue(all(lamp.on for lamp in self.lamps.values()))
 
     def test_wrist_crop_retries_in_original_pixel_coordinates(self):

@@ -617,10 +617,7 @@ def run(args):
                     cv2.circle(frame,p,18,color,3)
                     name_label = f"{name} (offscreen)" if name in outside_lamps else name
                     label(frame,f"{name_label} {'ON' if lamp.on else 'OFF'} {lamp.brightness}%",p[0]+20,p[1],color)
-                if gesture.toggle_committed:
-                    result = "ON" if gesture.toggle_result else "OFF"
-                    status = f"ALL {result} - ready in {gesture.rearm_at-now:.1f}s"
-                elif gesture.global_committed:
+                if gesture.global_committed:
                     status = "ALL SAVED - rearming"
                 elif gesture.paused:
                     status = f"PAUSED {gesture.locked} - show {'hand' if gesture.two_finger_lock else 'hand and arm'}"
@@ -635,6 +632,8 @@ def run(args):
                     progress = min(100,int(100*(now-gesture.since)/gesture.candidate_hold))
                     status = (f"ALL ON/OFF: {gesture.toggle_prompt}" if gesture.candidate[1] == TOGGLE_ALL
                               else f"Selecting {gesture.candidate[1]}: {progress}%")
+                elif gesture.toggle_committed and now < gesture.toggle_rearm_at:
+                    status = f"ALL ON/OFF ready in {gesture.toggle_rearm_at-now:.1f}s"
                 else:
                     status = "Two fingers: lamp | Three fingers: dim all | Raised fist or shaka: ON/OFF all"
                 if placing_coordinates:

@@ -496,6 +496,7 @@ class Gesture:
         self.global_hold = global_hold
         self.toggle_hold = toggle_hold
         self.toggle_grace = toggle_grace
+        self.toggle_rearm_at = None
         self.reset()
 
     def reset(self):
@@ -522,17 +523,16 @@ class Gesture:
         self.blocked_arm = None
         self.blocked_global = False
         self.rearm_at = None
-        self.toggle_result = None
         self._reset_toggle_hold()
         self.paused = False
 
     @property
     def global_committed(self):
-        return self.rearm_at is not None and not self.toggle_committed
+        return self.rearm_at is not None
 
     @property
     def toggle_committed(self):
-        return self.toggle_result is not None
+        return self.toggle_rearm_at is not None
 
     @property
     def candidate_hold(self):
@@ -562,7 +562,7 @@ class Gesture:
         progress = min(100,int(100*self.toggle_elapsed/self.toggle_hold))
         return f"hold gesture: {progress}%" + (" (paused)" if self.toggle_paused else "")
 
-    def _update_toggle_hold(self, now, side, valid, lamps):
+    def _update_toggle_hold(self, now, valid, lamps):
         if self.toggle_last_seen is not None and now-self.toggle_last_seen > self.toggle_grace:
             self._reset_toggle_hold()
         if not valid:
@@ -576,7 +576,7 @@ class Gesture:
             self.toggle_elapsed += max(0.,now-self.toggle_last_valid)
         self.toggle_last_valid = self.toggle_last_seen = now
         if self.toggle_elapsed + 1e-9 >= self.toggle_hold:
-            self._toggle_all(now,side,lamps)
+            self._toggle_all(now,lamps)
 
     def _release(self, now, kind, hold=None):
         if self.release_kind != kind:
@@ -598,16 +598,13 @@ class Gesture:
         self.blocked_global = True
         self.rearm_at = now + 1.
 
-    def _toggle_all(self, now, side, lamps):
+    def _toggle_all(self, now, lamps):
         # A mixed group becomes all OFF; a fully off group becomes all ON.
         turn_on = not any(lamp.on for lamp in lamps.values())
         for lamp in lamps.values():
             lamp.on = turn_on
         self.reset()
-        self.blocked = True
-        self.blocked_arm = side
-        self.toggle_result = turn_on
-        self.rearm_at = now + 5.
+        self.toggle_rearm_at = now + 2.
 
     def _pause(self, now):
         self.paused = True
@@ -680,6 +677,8 @@ class Gesture:
         lamp.brightness = max(1,min(100,round(self.initial[self.locked]+delta)))
 
     def update(self, now, arms, lamps, finger_hands=None, *, lifted_arms=()):
+        if self.toggle_committed and now >= self.toggle_rearm_at:
+            self.toggle_rearm_at = None
         finger_hands = finger_hands or {}
         if self.two_finger_lock:
             self._update_two_finger_lock(now,finger_hands.get(self.arm),lamps)
@@ -740,7 +739,7 @@ class Gesture:
                 lamp.brightness = max(1, min(100, round(initial + shift)))
             return
         overhead = [side for side,data in arms.items()
-                    if lamps and data.get("toggle_pose") and data.get("toggle_hand") in
+                    if not self.toggle_committed and lamps and data.get("toggle_pose") and data.get("toggle_hand") in
                     TOGGLE_HANDS + ("NOT_FIST","OPEN_HAND","POINTING")]
         raised = [side for side,data in arms.items()
                   if lamps and data.get("global_eligible") and global_hand_usable(data.get("hand"))
@@ -758,7 +757,7 @@ class Gesture:
                 self.candidate = None
                 self._reset_toggle_hold()
             else:
-                self._update_toggle_hold(now,side,sustain is True and hand in TOGGLE_HANDS,lamps)
+                self._update_toggle_hold(now,sustain is True and hand in TOGGLE_HANDS,lamps)
                 return
         key = None
         toggle_arms = [side for side in overhead if arms[side]["toggle_hand"] in TOGGLE_HANDS]
@@ -779,7 +778,7 @@ class Gesture:
             self._reset_toggle_hold()
             self.candidate, self.since = key, now
         if key and key[1] == TOGGLE_ALL:
-            self._update_toggle_hold(now,key[0],True,lamps)
+            self._update_toggle_hold(now,True,lamps)
             return
         hold = self.candidate_hold
         if key and now - self.since >= hold:
