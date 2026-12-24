@@ -155,13 +155,12 @@ def palm_yaw(points, up):
 
 
 def global_hand_state(points):
-    """Only detect closed versus visibly non-closed hand for global control.
-    Ambiguous/intermediate finger geometry freezes the dial instead of guessing.
-    """
-    if len(points) != 21 or not all(isfinite(x) for p in points for x in p):
+    """Distinguish the three middle fingers extended, a fist, and other poses."""
+    if len(points) != 21 or not all(isfinite(x) for p in points[5:] for x in p):
         return "UNKNOWN"
     bent = 0
     extended = 0
+    pinky_bent = False
     for m in (5,9,13,17):
         pip = _joint_angle(points[m],points[m+1],points[m+2])
         dip = _joint_angle(points[m+1],points[m+2],points[m+3])
@@ -169,10 +168,15 @@ def global_hand_state(points):
             return "UNKNOWN"
         if pip <= 120 or dip <= 110:
             bent += 1
+            pinky_bent = m == 17
         elif pip >= 145 and dip >= 130:
             extended += 1
     if bent == 4:
         return "CLOSED_FIST"
+    if extended == 3 and pinky_bent:
+        thumb = measure_thumb(points)
+        if thumb is not None and thumb.spread <= .12 and (thumb.bend <= 140 or thumb.clearance <= .40):
+            return "THREE_FINGERS"
     if extended:
         return "NOT_FIST"
     return "UNKNOWN"
@@ -220,14 +224,37 @@ def toggle_hand_state(points):
 
 
 def global_hand_usable(state):
-    # OPEN_HAND/POINTING are also proven non-fists (e.g. existing test/input adapters).
-    return state in ("NOT_FIST","OPEN_HAND","POINTING")
+    return state in ("THREE_FINGERS","NOT_FIST","OPEN_HAND","POINTING")
 
 
 def camera_vertical(tilt):
     """Up in camera coordinates for a downward tilt measured from horizontal."""
     angle = radians(tilt)
     return 0., -cos(angle), -sin(angle)
+
+
+def upper_arm_horizontal(shoulder, elbow, ground_up, limit):
+    axis, vertical = _unit(_sub(elbow,shoulder)), _unit(ground_up)
+    if axis is None or vertical is None:
+        return None
+    return abs(_dot(axis,vertical)) <= sin(radians(limit))+1e-9
+
+
+def arm_lifted(shoulder, elbow, wrist, up):
+    """Recognize a raised second arm without depending on its hand shape."""
+    vertical = _unit(up)
+    upper = _sub(elbow,shoulder)
+    length = hypot(*upper)
+    if vertical is None or length < 1e-8:
+        return False
+    if _dot(upper,vertical) >= .30*length:
+        return True
+    if wrist is None:
+        return False
+    height = _dot(_sub(wrist,shoulder),vertical)
+    forearm = _unit(_sub(wrist,elbow))
+    return height >= .15*length or (height >= -.12*length and forearm is not None
+                                    and _dot(forearm,vertical) >= .60)
 
 
 def raised_arm(shoulder, elbow, wrist, angle, up, relaxed=False):
@@ -364,7 +391,10 @@ def anatomical_rotation(hand, elbow, wrist, body):
     """Represent palm roll in torso or camera coordinates, compensating wrist bend.
     Hand and pose world landmarks have different origins: use directions only.
     """
-    if len(hand) != 21 or not all(isfinite(x) for v in (*hand,elbow,wrist) for x in v):
+    if len(hand) != 21:
+        return None
+    palm_points = (hand[0],hand[5],hand[9],hand[13],hand[17],elbow,wrist)
+    if not all(isfinite(x) for v in palm_points for x in v):
         return None
     arm = _sub(wrist,elbow)
     axis = _unit(arm)
@@ -645,7 +675,7 @@ class Gesture:
         delta = max(0,abs(self.filtered)-5) * (1 if self.filtered >= 0 else -1)
         lamp.brightness = max(1,min(100,round(self.initial[self.locked]+delta)))
 
-    def update(self, now, arms, lamps, finger_hands=None):
+    def update(self, now, arms, lamps, finger_hands=None, *, lifted_arms=()):
         finger_hands = finger_hands or {}
         if self.two_finger_lock:
             self._update_two_finger_lock(now,finger_hands.get(self.arm),lamps)
@@ -665,10 +695,8 @@ class Gesture:
                 self._commit_global(now)
                 return
             pose = data.get("global_sustain")
-            if pose is None:
-                self._pause(now)
-                return
-            if not pose:
+            level = data.get("global_level_sustain")
+            if pose is False or level is False or any(side != self.arm for side in lifted_arms):
                 self.last_seen = now
                 self.paused = True
                 self.previous = None
@@ -676,7 +704,7 @@ class Gesture:
                 if self._release(now,"global_end"):
                     self.reset()
                 return
-            if not global_hand_usable(hand) or not rotation_valid(rotation):
+            if pose is None or level is None or hand != "THREE_FINGERS" or not rotation_valid(rotation):
                 self._pause(now)
                 return
             self.last_seen = now
@@ -734,7 +762,10 @@ class Gesture:
         if key is None and len(finger_keys) == 1:
             key = finger_keys[0]
         elif not toggle_arms and not finger_keys and len(raised) == 1:
-            key = (raised[0],ALL_LAMPS)
+            side = raised[0]
+            if (arms[side].get("global_level") and arms[side].get("hand") == "THREE_FINGERS"
+                    and not any(other != side for other in lifted_arms)):
+                key = (side,ALL_LAMPS)
         if key != self.candidate:
             self._reset_toggle_hold()
             self.candidate, self.since = key, now

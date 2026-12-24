@@ -20,8 +20,8 @@ Le message `TWO FINGERS` affiche le nom de la lampe visée. `thumb: ready` indiq
 
 ### Contrôle de toutes les lampes
 
-- **Luminosité globale** : lever un bras, avant-bras vers le haut et coude fléchi à environ 90°, sans fermer le poing. Maintenir la posture **0,5 s** (`--global-hold`), puis tourner le poignet. Seules les lampes allumées varient.
-- **Validation** : fermer le poing pour figer immédiatement les intensités. Après une seconde, un nouveau réglage peut démarrer en rouvrant la main et en maintenant la posture environ 0,5 seconde, même si le bras n'a pas été abaissé ou est sorti du champ.
+- **Luminosité globale** : lever un seul bras avec le haut du bras à **±15° de l'horizontale**, le coude fléchi à environ 90° et l'avant-bras vers le haut. Tendre l'index, le majeur et l'annulaire. Replier le pouce et l'auriculaire. Maintenir **0,5 s** (`--global-hold`), puis tourner le poignet. Pendant le réglage, le haut du bras peut s'écarter de **25°** de l'horizontale. Seules les lampes allumées varient.
+- **Validation** : fermer le poing pour figer immédiatement les intensités. Après une seconde, refaire le geste à trois doigts pendant environ 0,5 seconde pour reprendre, même si le bras est resté levé ou est sorti du champ.
 - **Allumage / extinction globale** : lever un seul bras avec un angle au coude d'au moins **130°**, placer le poignet au-dessus de la tête et maintenir un poing fermé ou un shaka **0,5 s** (`--toggle-hold`). Pour le shaka, tendre le pouce et l'auriculaire et replier les trois autres doigts. Garder l'autre bras abaissé, même s'il est hors champ.
 
 Si au moins une lampe est allumée, la commande globale éteint toutes les lampes. Dans le cas contraire, elle les allume en conservant leurs niveaux de luminosité précédents.
@@ -33,11 +33,11 @@ Si au moins une lampe est allumée, la commande globale éteint toutes les lampe
 | Pointer avec l'index et le majeur pendant 0,4 s | Sélectionner une lampe |
 | Garder les deux doigts pointés et rabattre le pouce | Allumer ou éteindre la lampe sélectionnée, avec réarmement après 0,5 s |
 | Garder les deux doigts pointés et orienter le poignet sur le côté | Régler la luminosité de la lampe sélectionnée |
-| Bras fléchi à environ 90° + main non fermée + rotation du poignet | Régler la luminosité des lampes allumées |
+| Un seul bras levé, haut du bras horizontal, coude fléchi à environ 90°, index, majeur et annulaire tendus + rotation du poignet | Régler la luminosité des lampes allumées |
 | Poing fermé pendant le réglage ALL | Valider la luminosité globale |
 | Coude à 130° minimum + poing fermé ou shaka au-dessus de la tête pendant 0,5 s | Allumer ou éteindre toutes les lampes |
 
-Après une commande globale d'allumage ou d'extinction, la détection se réarme automatiquement après 5 secondes. Si le geste reste visible au-dessus de la tête, un nouveau maintien de 0,5 seconde peut alors déclencher la commande suivante. Aucun nombre précis de doigts levés n'est nécessaire pour le réglage global.
+Après une commande globale d'allumage ou d'extinction, la détection se réarme automatiquement après 5 secondes. Si le geste reste visible au-dessus de la tête, un nouveau maintien de 0,5 seconde peut alors déclencher la commande suivante.
 
 ## Détection et stabilité
 
@@ -103,7 +103,7 @@ Si la caméra est installée en hauteur, renseigner son angle vers le bas par ra
 .\.venv\Scripts\python.exe main.py --camera-tilt 35
 ```
 
-La valeur par défaut est 0°. En vue plongeante, le variateur global vérifie la direction de l'avant-bras en 3D et l'allumage global compare la hauteur du poignet à celle de la tête. Le réglage individuel à deux doigts utilise cette inclinaison pour interpréter le mouvement latéral du poignet. Sans fichier de pièce, les lampes virtuelles restent placées dans l'image.
+La valeur par défaut est 0°. En vue plongeante, le variateur global utilise cette inclinaison pour vérifier l'horizontale du haut du bras et la direction de l'avant-bras en 3D. L'allumage global compare la hauteur du poignet à celle de la tête. Le réglage individuel à deux doigts utilise aussi l'inclinaison pour interpréter le mouvement latéral du poignet. Sans fichier de pièce, les lampes virtuelles restent placées dans l'image.
 
 ### Pointage 3D dans la pièce
 

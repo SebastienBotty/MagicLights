@@ -6,7 +6,7 @@ import urllib.request
 from pathlib import Path
 
 from geometry import (Gesture, Lamp, ALL_LAMPS, TOGGLE_ALL, TOGGLE_HANDS, DEFAULT_SELECTION_HOLD, DEFAULT_TOGGLE_HOLD,
-                      arm_posture, camera_vertical,
+                      arm_posture, arm_lifted, upper_arm_horizontal, camera_vertical,
                       overhead_arm, head_top_height, distance, elbow_angle, target_for, DEFAULT_POINTING_TOLERANCE,
                       toggle_observation, global_hand_state, global_hand_usable, dial_angle, axial_angle, match_hands,
                       anatomical_rotation, torso_frame, elbow_angle_3d, hand_large_enough,
@@ -318,6 +318,7 @@ def run(args):
                 points = {k:(int(p[0]*w),int(p[1]*h)) for k,p in targets.items()}
                 spatial_lamps = room.camera_targets() if room else {}
                 arms = {}
+                lifted_arms = set()
                 wrists = {}
                 body = None
                 pose_world = None
@@ -386,6 +387,15 @@ def run(args):
                     for side,(s,e,r) in ARMS.items():
                         if recovered_arms and side not in recovered_arms:
                             continue
+                        if all(visible(i) for i in (s,e)):
+                            if {s,e} <= finite_world:
+                                other_wrist = pose_world[r] if r in finite_world and visible(r) else None
+                                lifted = arm_lifted(pose_world[s],pose_world[e],other_wrist,camera_up)
+                            else:
+                                lifted = (not (args.camera_tilt or manual)
+                                          and arm_lifted(px(s),px(e),px(r) if visible(r) else None,(0.,-1.)))
+                            if lifted:
+                                lifted_arms.add(side)
                         active = (gesture.locked is not None and gesture.arm == side
                                   or gesture.blocked and gesture.blocked_arm == side
                                   or gesture.candidate == (side,TOGGLE_ALL))
@@ -407,12 +417,15 @@ def run(args):
                         if (args.camera_tilt or manual) and world_arm is None:
                             continue
                         global_eligible, global_sustain = False, None
+                        global_level, global_level_sustain = None, None
                         toggle_pose, toggle_sustain = False, None
                         if shoulder is not None:
                             global_eligible, global_sustain, _ = arm_posture(
                                 (shoulder,elbow,wrist),angle,world_arm,global_up)
                             if world_arm is not None:
                                 s3,e3,r3 = world_arm
+                                global_level = upper_arm_horizontal(s3,e3,camera_up,15)
+                                global_level_sustain = upper_arm_horizontal(s3,e3,camera_up,25)
                                 # shortcut: use upper-arm proportions until torso calibration is available.
                                 scale = torso3d or 1.6*hypot(*(a-b for a,b in zip(s3,e3)))
                                 head = head3d if head3d is not None else head_top_height(s3,global_up,scale,face3d)
@@ -427,6 +440,7 @@ def run(args):
                             if camera_arm is not None:
                                 camera_arms[side] = camera_arm
                         arms[side] = dict(global_eligible=global_eligible,global_sustain=global_sustain,
+                                          global_level=global_level,global_level_sustain=global_level_sustain,
                                           toggle_pose=toggle_pose,toggle_sustain=toggle_sustain,
                                           forearm_span=forearm_span)
                         wrists[side] = (wrist,torso_scale)
@@ -531,8 +545,16 @@ def run(args):
                     for point in p:
                         cv2.circle(frame,tuple(map(int,point)),3,color,-1)
                     if global_arm and not arms[side]["toggle_sustain"]:
-                        hand_label = ("ALL: fist closed" if state == "CLOSED_FIST" else
-                                      "ALL: hand uncertain" if state == "UNKNOWN" else "ALL: ready")
+                        if state == "CLOSED_FIST":
+                            hand_label = "ALL: fist closed"
+                        elif state != "THREE_FINGERS":
+                            hand_label = "ALL: index, middle, ring"
+                        elif any(other != side for other in lifted_arms):
+                            hand_label = "ALL: one arm only"
+                        elif gesture.locked is None and not arms[side]["global_level"]:
+                            hand_label = "ALL: upper arm level"
+                        else:
+                            hand_label = "ALL: ready"
                         label(frame,hand_label, p[0][0]+5,p[0][1]+18,color)
                 if not arms and not finger_hands:
                     for hand in observed_hands:
@@ -555,7 +577,7 @@ def run(args):
                                   "UNKNOWN":"ALL: hand uncertain"}.get(hand,"ALL: show fist or shaka")
                     label(frame,hand_label,x+5,y+18,(255,200,80))
                 if pending_lamp is None and not placing_coordinates:
-                    gesture.update(now,arms,lamps,finger_hands)
+                    gesture.update(now,arms,lamps,finger_hands,lifted_arms=lifted_arms)
                 active_arm = gesture.global_tracking_arm
                 if active_arm in matches or (active_arm in arms and arms[active_arm].get("toggle_hand") in TOGGLE_HANDS):
                     last_global_wrist,last_global_seen = wrists[active_arm][0],now
@@ -590,7 +612,7 @@ def run(args):
                     status = (f"ALL ON/OFF: {gesture.toggle_prompt}" if gesture.candidate[1] == TOGGLE_ALL
                               else f"Selecting {gesture.candidate[1]}: {progress}%")
                 else:
-                    status = "Two fingers: lamp | Bent arm: dim all | Raised fist or shaka: ON/OFF all"
+                    status = "Two fingers: lamp | Three fingers: dim all | Raised fist or shaka: ON/OFF all"
                 if placing_coordinates:
                     status = f"Lamp X Y Z above floor (m): {distance_text}_ | Enter: save"
                 elif pending_lamp is not None:

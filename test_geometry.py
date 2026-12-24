@@ -9,7 +9,8 @@ from geometry import (elbow_angle, target_for, Gesture, Lamp,
                       camera_vertical,
                       anatomical_rotation, torso_frame, rotation_step, hand_large_enough,
                       elbow_angle_3d, raised_arm, ALL_LAMPS, global_hand_state, overhead_arm, head_top_height, arm_rest,
-                      arm_posture, TOGGLE_ALL, toggle_hand_state, two_finger_thumb, palm_yaw, ThumbPose)
+                      arm_posture, arm_lifted, upper_arm_horizontal, TOGGLE_ALL, toggle_hand_state,
+                      two_finger_thumb, palm_yaw, ThumbPose)
 from main import keep_global_arm, recover_partial_pose, retry_toggle_hand, wrist_crop_hand
 
 
@@ -413,9 +414,11 @@ class TwoFingerGestureTest(unittest.TestCase):
                 self.assertIsNone(self.g.locked)
 
 
-def global_arm(rotation=0.,hand="NOT_FIST",eligible=True,sustain=True,side="right",rest=None):
+def global_arm(rotation=0.,hand="THREE_FINGERS",eligible=True,sustain=True,side="right",rest=None,
+               level=True,level_sustain=True):
     return {side:dict(angle=90,target=None,rotation=rotation,hand=hand,eligible=False,
                       global_eligible=eligible,global_sustain=sustain,
+                      global_level=level,global_level_sustain=level_sustain,
                       arm_rest=(sustain is False if rest is None else rest))}
 
 
@@ -481,8 +484,8 @@ class GlobalGestureTest(unittest.TestCase):
         self.update(0,eligible=False)
         self.update(1,eligible=False)
         self.assertIsNone(self.g.locked)
-        self.update(1.1,hand="OPEN_HAND",eligible=False,sustain=False)
-        self.update(2,hand="OPEN_HAND",eligible=False,sustain=False)
+        self.update(1.1,hand="THREE_FINGERS",eligible=False,sustain=False)
+        self.update(2,hand="THREE_FINGERS",eligible=False,sustain=False)
         self.assertIsNone(self.g.locked)
 
     def test_fist_commits_and_discards_filter_motion(self):
@@ -498,13 +501,9 @@ class GlobalGestureTest(unittest.TestCase):
         self.assertIsNone(self.g.locked)
         self.assertTrue(self.g.global_committed)
 
-    def test_only_visible_non_fist_can_activate(self):
-        for state in ("NOT_FIST","OPEN_HAND","POINTING"):
-            self.g.reset()
-            self.update(0,hand=state)
-            self.update(.6,hand=state)
-            self.assertEqual(self.g.locked,ALL_LAMPS)
-        for state in (None,"UNKNOWN","CLOSED_FIST"):
+    def test_only_three_middle_fingers_can_activate(self):
+        self.start()
+        for state in (None,"UNKNOWN","CLOSED_FIST","NOT_FIST","POINTING","OPEN_HAND"):
             self.g.reset()
             self.update(0,hand=state)
             self.update(.6,hand=state)
@@ -512,15 +511,67 @@ class GlobalGestureTest(unittest.TestCase):
 
     def test_binary_fist_classifier(self):
         for fingers,expected in [([1]*4,"NOT_FIST"),([0]*4,"CLOSED_FIST"),
-                                 ([1,0,0,0],"NOT_FIST"),([1,1,0,0],"NOT_FIST")]:
+                                 ([1,0,0,0],"NOT_FIST"),([1,1,0,0],"NOT_FIST"),([1,1,1,0],"NOT_FIST")]:
             self.assertEqual(global_hand_state(hand_points(fingers)),expected)
         self.assertEqual(global_hand_state([(0.,0.,0.)]*21),"UNKNOWN")
+
+    def test_three_middle_fingers_require_thumb_and_pinky_folded(self):
+        folded_thumb = [(-.35,-.65,0),(-.28,-.15,0),(.30,-.45,0)]
+        points = hand_points([1,1,1,0])
+        points[2:5] = folded_thumb
+        for yaw in (0,90,180):
+            seen = [rotate(rotate(point,"y",yaw),"x",40) for point in points]
+            self.assertEqual(global_hand_state(seen),"THREE_FINGERS")
+        points[2:5] = [(-.3,-.4,0),(-.9,-.35,0),(-1.5,-.3,0)]
+        self.assertEqual(global_hand_state(points),"NOT_FIST")
+        points = hand_points([1,1,0,1])
+        points[2:5] = folded_thumb
+        self.assertEqual(global_hand_state(points),"NOT_FIST")
+
+    def test_upper_arm_threshold_is_relative_to_floor_across_camera_angles(self):
+        for pitch in (0,35,70):
+            up = rotate((0,-1,0),"x",pitch)
+            for yaw in (0,90,180):
+                for slope in (-40,-20,-15,0,15,20,40):
+                    with self.subTest(pitch=pitch,yaw=yaw,slope=slope):
+                        shoulder = (0,0,0)
+                        elbow = rotate(rotate(rotate((1,0,0),"z",slope),"y",yaw),"x",pitch)
+                        self.assertEqual(upper_arm_horizontal(shoulder,elbow,up,15),abs(slope) <= 15)
+                        self.assertEqual(upper_arm_horizontal(shoulder,elbow,up,25),abs(slope) <= 25)
+
+    def test_lifted_arm_can_be_detected_without_a_visible_hand(self):
+        up = (0,-1,0)
+        self.assertTrue(arm_lifted((0,0,0),(.1,-.2,0),None,up))
+        self.assertFalse(arm_lifted((0,0,0),(.1,.2,0),None,up))
+        self.assertTrue(arm_lifted((0,0,0),(.2,0,0),(.2,-.2,0),up))
+
+    def test_other_lifted_arm_blocks_even_without_hand_tracking(self):
+        self.g.update(0,global_arm(),self.lamps,lifted_arms={"right","left"})
+        self.g.update(.6,global_arm(),self.lamps,lifted_arms={"right","left"})
+        self.assertIsNone(self.g.locked)
+        self.start()
+        initial = self.lamps["L1"].brightness
+        self.g.update(.65,global_arm(rotation=45),self.lamps,lifted_arms={"right","left"})
+        self.assertTrue(self.g.paused)
+        self.assertEqual(self.lamps["L1"].brightness,initial)
+
+    def test_non_horizontal_arm_cannot_begin_but_relaxed_pose_can_continue(self):
+        self.update(0,level=False)
+        self.update(.6,level=False)
+        self.assertIsNone(self.g.locked)
+        self.start()
+        self.update(.65,rotation=35,level=False)
+        self.assertGreater(self.lamps["L1"].brightness,25)
+        initial = self.lamps["L1"].brightness
+        self.update(.7,rotation=60,level=False,level_sustain=False)
+        self.assertTrue(self.g.paused)
+        self.assertEqual(self.lamps["L1"].brightness,initial)
 
     def test_closing_ambiguity_freezes_then_fist_commits(self):
         self.start()
         self.update(.6,rotation=40)
         values=[l.brightness for l in self.lamps.values()]
-        self.update(.65,hand="UNKNOWN",rotation=50)
+        self.update(.65,hand="NOT_FIST",rotation=50)
         self.assertTrue(self.g.paused)
         self.update(.7,hand="CLOSED_FIST",rotation=60)
         self.assertTrue(self.g.global_committed)
@@ -536,10 +587,10 @@ class GlobalGestureTest(unittest.TestCase):
         self.update(1.8,hand="CLOSED_FIST")
         self.update(2.4,hand="CLOSED_FIST")
         self.assertIsNone(self.g.candidate)
-        self.update(2.5,hand="OPEN_HAND")
-        self.update(2.99,hand="OPEN_HAND")
+        self.update(2.5,hand="THREE_FINGERS")
+        self.update(2.99,hand="THREE_FINGERS")
         self.assertIsNone(self.g.locked)
-        self.update(3.0,hand="OPEN_HAND")
+        self.update(3.0,hand="THREE_FINGERS")
         self.assertEqual(self.g.locked,ALL_LAMPS)
 
     def test_rotation_missing_pauses_even_with_arm_raised(self):
@@ -566,6 +617,8 @@ class GlobalGestureTest(unittest.TestCase):
         changed=original.copy()
         for i in (1,2,3,4,6,7,8,10,11,12,14,15,16,18,19,20):
             changed[i]=(.01*i,.02*i,-.03*i)
+        self.assertEqual(anatomical(original),anatomical(changed))
+        changed[1:5] = [(float("nan"),0,0)]*4
         self.assertEqual(anatomical(original),anatomical(changed))
 
     def test_lowering_arm_stops(self):
